@@ -1,0 +1,55 @@
+name: Printer report
+description: Tell us if your printer works (or not) with arm-printer. Every report helps the next printer get supported.
+title: "Printer: "
+labels: [printer-report]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Printer brand and model
+      placeholder: Canon LBP2900, Xprinter XP-365B, Zebra GK420d...
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Printer type
+      options:
+        - Label printer
+        - Receipt printer
+        - Office laser
+        - Office inkjet
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did it print?
+      options:
+        - "Yes, correctly"
+        - "Printed, but wrong (blank, shifted or garbled)"
+        - Did not print
+        - Not supported yet (asking for support)
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Computer and system
+      placeholder: Surface Laptop 7 (Snapdragon X Elite), Windows 11 24H2 / Raspberry Pi 5, Ubuntu 24.04 / MacBook Air M3
+    validations:
+      required: true
+  - type: textarea
+    id: list
+    attributes:
+      label: Output of "arm-printer list"
+      description: "With the printer plugged in and switched on. It shows the USB ID and the printer language the printer reports, which is what we need most."
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: "Error messages, a photo of a wrong print, the name of the official driver, or the log file (on Windows: C:\\ProgramData\\arm-printer\\bridge.log)."
