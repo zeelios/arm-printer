@@ -16,13 +16,13 @@ ifeq ($(UNAME),Darwin)
   FILTER_DIR ?= /Library/Printers/arm-printer
   PPD_DIR    ?= /Library/Printers/PPDs/Contents/Resources
   FILTER_REF  = $(FILTER_DIR)/rastertowt612
-  OWNER       = -o root -g wheel
+  OWNER      ?= -o root -g wheel
 else
   ARCHS      ?=
   FILTER_DIR ?= $(shell cups-config --serverbin 2>/dev/null || echo /usr/lib/cups)/filter
   PPD_DIR    ?= /usr/share/ppd/arm-printer
   FILTER_REF  = rastertowt612
-  OWNER       = -o root -g root
+  OWNER      ?= -o root -g root
 endif
 PPD_NAME ?= Xprinter TP732 WT612.ppd.gz
 
@@ -46,10 +46,10 @@ test: $(BUILD)/wt612_test $(BUILD)/rastertowt612.ppd
 	-cupstestppd -q $(BUILD)/rastertowt612.ppd || echo "(cupstestppd reports the filter is not installed yet; expected before make install)"
 
 install: all
-	install -d $(OWNER) -m 755 $(FILTER_DIR) $(PPD_DIR)
-	install $(OWNER) -m 755 $(BUILD)/rastertowt612 $(FILTER_DIR)/rastertowt612
-	gzip -9nc $(BUILD)/rastertowt612.ppd > "$(PPD_DIR)/$(PPD_NAME)"
-	chmod 644 "$(PPD_DIR)/$(PPD_NAME)"
+	install -d $(OWNER) -m 755 $(DESTDIR)$(FILTER_DIR) $(DESTDIR)$(PPD_DIR)
+	install $(OWNER) -m 755 $(BUILD)/rastertowt612 $(DESTDIR)$(FILTER_DIR)/rastertowt612
+	gzip -9nc $(BUILD)/rastertowt612.ppd > "$(DESTDIR)$(PPD_DIR)/$(PPD_NAME)"
+	chmod 644 "$(DESTDIR)$(PPD_DIR)/$(PPD_NAME)"
 	@echo "Installed. Add the printer and choose \"Xprinter TP732 WT612 (rastertowt612, native)\"."
 
 uninstall:

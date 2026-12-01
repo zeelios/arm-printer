@@ -4,6 +4,64 @@ A native driver for **WeiTing WT612 thermal label printers** (sold as the **Xpri
 the vendor never built a working driver for: **Apple silicon Macs**, **ARM64 Linux** machines such as the NVIDIA DGX
 Spark, and anything else that can run CUPS. It is plain C against CUPS, with no vendor code.
 
+## Download
+
+Free, from the [latest release](https://github.com/zeelios/arm-printer/releases/latest):
+
+| System | File | Status |
+|--------|------|--------|
+| macOS 11+ (Apple silicon and Intel) | `arm-printer-macos-universal.pkg` | **Tested** on a TP732H (Apple silicon, macOS 27) |
+| Ubuntu / Debian, ARM64 | `arm-printer-linux-arm64.deb` | Builds and installs; not yet tested with a printer |
+| Ubuntu / Debian, x86-64 | `arm-printer-linux-amd64.deb` | Builds and installs; not yet tested with a printer |
+| Windows 11 on ARM | `wt612-windows-arm64.exe` | Experimental: prints images, not from any app |
+
+`SHA256SUMS` lists the checksum of every file.
+
+Printers: tested on a **TP732H** (USB `1a86:c200`, self-test shows `WT612…`). Other WeiTing/Noble models with a
+640-dot head will probably work.
+
+## Install
+
+### macOS
+
+1. Open the `.pkg`. The package is not signed yet, so macOS blocks it the first time: open **System Settings →
+   Privacy & Security** and click **Open Anyway**.
+2. **System Settings → Printers & Scanners → Add Printer**, pick `USB Printer WT` and choose the driver
+   **Xprinter TP732 WT612 (rastertowt612, native)**.
+
+Uninstall: remove the printer, then
+`sudo rm -r /Library/Printers/arm-printer "/Library/Printers/PPDs/Contents/Resources/Xprinter TP732 WT612.ppd.gz"`.
+
+### Ubuntu / Debian
+
+```sh
+sudo apt install ./arm-printer-linux-arm64.deb      # or -amd64
+sudo lpadmin -p TP732 -E -v "$(lpinfo -v | awk '/USB%20Printer%20WT/{print $2; exit}')" \
+  -m "arm-printer/Xprinter TP732 WT612.ppd.gz" -o PageSize=A7
+```
+
+Or add the printer in your desktop's printer settings and pick the same driver. Uninstall: `sudo apt remove arm-printer`.
+
+### Windows 11 on ARM (experimental)
+
+Windows has no CUPS, so this is a small command-line tool that prints an image, not a driver for every app. It talks
+to the printer through Windows' built-in USB printer support: plug the printer in, nothing else to install.
+
+```bat
+wt612-windows-arm64.exe --test-print
+wt612-windows-arm64.exe label.png
+```
+
+If SmartScreen warns, click **More info → Run anyway**. Reports from Windows on ARM users are welcome.
+
+### From source (any system with CUPS)
+
+```sh
+# macOS: Xcode Command Line Tools.  Debian/Ubuntu: sudo apt install build-essential libcups2-dev
+git clone https://github.com/zeelios/arm-printer.git && cd arm-printer
+make && make test && sudo make install      # sudo make uninstall to remove
+```
+
 ## Why this exists
 
 We run a small online shop and print shipping labels on a TP732H. On a Windows PC it works. On an Apple silicon Mac,
@@ -20,47 +78,6 @@ The same wall stands in front of anyone with a cheap label printer and an ARM co
 printer actually wants (the vendor's "WT612" command set, see [docs/PROTOCOL.md](docs/PROTOCOL.md)), wrote a small
 CUPS filter for it, and tuned it on the real printer until labels came out right.
 
-## What works
-
-| Platform | Status |
-|----------|--------|
-| macOS, Apple silicon (macOS 27) | **Tested** with a TP732H: prints from any app, including the browser print dialog. |
-| macOS, Intel | Builds (universal binary). Not tested on hardware. |
-| Linux ARM64 (NVIDIA DGX Spark, Raspberry Pi, Ampere…) | Builds and passes the tests on aarch64 Debian; a page converts correctly. Not yet tested with a printer: reports welcome. |
-| Linux x86-64 | Should build the same way. Untested. |
-| Windows on ARM (Snapdragon) | No CUPS there. Use [`tools/wt612.py`](tools/wt612.py) to print images straight over USB. Experimental. |
-
-Printers: tested on a **TP732H** (USB `1a86:c200`, self-test shows `WT612…`, `Machine: 0640`). Other WeiTing/Noble
-models with a 640-dot head and the same firmware family will probably work; models with other head widths need
-`HEAD_DOTS` changed in `src/rastertowt612.c`.
-
-## Install
-
-Requirements: a C compiler and CUPS development files (macOS: Xcode Command Line Tools; Debian/Ubuntu:
-`sudo apt install build-essential libcups2-dev`).
-
-```sh
-git clone https://github.com/zeelios/arm-printer.git
-cd arm-printer
-make && make test
-sudo make install
-```
-
-Then add the printer:
-
-* **macOS:** System Settings → Printers & Scanners → Add Printer, pick the USB printer (`USB Printer WT`) and choose
-  **Xprinter TP732 WT612 (rastertowt612, native)** as the driver. Or from Terminal:
-
-  ```sh
-  sudo lpadmin -p TP732 -E -v "$(lpinfo -v | awk '/USB%20Printer%20WT/{print $2; exit}')" \
-    -P "/Library/Printers/PPDs/Contents/Resources/Xprinter TP732 WT612.ppd.gz" -o PageSize=A7
-  ```
-
-* **Linux:** `sudo lpadmin -p TP732 -E -v "$(lpinfo -v | awk '/USB%20Printer%20WT/{print $2; exit}')" -m "arm-printer/Xprinter TP732 WT612.ppd.gz" -o PageSize=A7`
-  (or add it in your desktop's printer settings and pick the same driver).
-
-Uninstall with `sudo make uninstall`, then remove the printer.
-
 ## Printing
 
 Print with **paper size A7** (74 × 105 mm, the default) and **scale 100 % / Actual size**. Options in the print dialog:
@@ -73,17 +90,15 @@ Print with **paper size A7** (74 × 105 mm, the default) and **scale 100 % / Act
 
 Other sizes from 1 × 1 in to 4 × 8 in are available, plus custom sizes up to the head width.
 
-## Windows on ARM and quick tests: `tools/wt612.py`
+## Printing without a driver: `tools/wt612.py`
+
+For quick tests and debugging on any system (`pip install pyusb pillow`):
 
 ```sh
-pip install pyusb pillow
 python3 tools/wt612.py --selftest          # checks the encoder, needs no printer
-python3 tools/wt612.py --test-print        # border, bars and a checkerboard
-python3 tools/wt612.py label.png           # any image, scaled to the label width
+python3 tools/wt612.py --test-print        # border, bars and a checkerboard, straight over USB
+python3 tools/wt612.py label.png --out page.bin   # write the printer bytes to a file
 ```
-
-On Windows, bind the printer to the WinUSB driver with [Zadig](https://zadig.akeo.ie/) first so libusb can reach it
-(this replaces the Windows printer driver for that USB device).
 
 ## Troubleshooting
 

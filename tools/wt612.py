@@ -10,7 +10,8 @@ Same page format and defaults as src/rastertowt612.c; see docs/PROTOCOL.md.
   python3 tools/wt612.py label.png                  print an image (needs Pillow), scaled to the label width
   python3 tools/wt612.py label.png --out page.bin   write the printer bytes to a file instead of sending them
 
-Sending needs pyusb and libusb (pip install pyusb; on Windows, bind the printer to WinUSB with Zadig first).
+On Windows it writes through the built-in USB printer driver (nothing to install). Elsewhere sending needs pyusb
+and libusb (pip install pyusb).
 Copyright 2026 Zeelios. SPDX-License-Identifier: Apache-2.0
 """
 import argparse
@@ -123,6 +124,52 @@ def send(data):
     print(f'Sent {sent} bytes')
 
 
+def send_windows(data):
+    """Writes straight to the printer through Windows' built-in usbprint driver: no print queue, driver or Zadig."""
+    import ctypes, uuid
+    from ctypes import wintypes as w
+    setupapi = ctypes.WinDLL('setupapi', use_last_error=True)
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    k32.CreateFileW.restype = ctypes.c_void_p
+    guid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID('28d78fad-5a12-11d1-ae5b-0000f803a8c2').bytes_le)  # USB printer
+
+    class IFACE(ctypes.Structure):
+        _fields_ = [('cbSize', w.DWORD), ('guid', ctypes.c_byte * 16), ('flags', w.DWORD), ('reserved', ctypes.c_size_t)]
+
+    devs = ctypes.c_void_p(setupapi.SetupDiGetClassDevsW(guid, None, None, 0x12))  # DIGCF_PRESENT | DEVICEINTERFACE
+    paths, i = [], 0
+    while True:
+        it = IFACE(); it.cbSize = ctypes.sizeof(it)
+        if not setupapi.SetupDiEnumDeviceInterfaces(devs, None, guid, i, ctypes.byref(it)):
+            break
+        need = w.DWORD()
+        setupapi.SetupDiGetDeviceInterfaceDetailW(devs, ctypes.byref(it), None, 0, ctypes.byref(need), None)
+        buf = ctypes.create_string_buffer(need.value)
+        ctypes.c_uint32.from_buffer(buf).value = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6  # detail cbSize
+        if setupapi.SetupDiGetDeviceInterfaceDetailW(devs, ctypes.byref(it), buf, need, None, None):
+            paths.append(ctypes.wstring_at(ctypes.addressof(buf) + 4))
+        i += 1
+    setupapi.SetupDiDestroyDeviceInfoList(devs)
+    ours = [p for p in paths if f'vid_{VID:04x}&pid_{PID:04x}' in p.lower()]
+    if not ours:
+        sys.exit(f'No printer {VID:04x}:{PID:04x} on USB (USB printers seen: {len(paths)})')
+    h = ctypes.c_void_p(k32.CreateFileW(ours[0], 0x40000000, 3, None, 3, 0, None))  # GENERIC_WRITE, OPEN_EXISTING
+    if h.value in (None, ctypes.c_void_p(-1).value):
+        sys.exit(f'Could not open the printer (error {ctypes.get_last_error()}). Is another program printing?')
+    try:
+        sent, n = 0, w.DWORD()
+        while sent < len(data):
+            chunk = data[sent:sent + 4096]
+            if not k32.WriteFile(h, chunk, len(chunk), ctypes.byref(n), None):
+                sys.exit(f'The printer stopped taking data at {sent} of {len(data)} bytes '
+                         f'(error {ctypes.get_last_error()}). Switch it off and on.')
+            sent += n.value
+    finally:
+        k32.CloseHandle(h)
+    print(f'Sent {sent} bytes')
+
+
 def selftest():
     blank = [0] * HEAD_DOTS
     assert encode_row(blank) == bytes.fromhex('80fb80fb8087'), 'all white'
@@ -156,6 +203,8 @@ def main():
     data = page(test_pattern() if a.test_print else image_rows(a.image), a.darkness, a.paper, not a.no_flip)
     if a.out:
         open(a.out, 'wb').write(data); print(f'Wrote {len(data)} bytes to {a.out}')
+    elif sys.platform == 'win32':
+        send_windows(data)
     else:
         send(data)
 
