@@ -103,10 +103,27 @@ jobs:
           build\arm-printer.exe uninstall
           if (Get-Printer arm-printer -ErrorAction SilentlyContinue) { throw "uninstall left the printer" }
           if (Get-ScheduledTask arm-printer -ErrorAction SilentlyContinue) { throw "uninstall left the task" }
+      - name: Canon CAPT - Windows must send A4 at 600 dpi, and the job must come out as a CAPT conversation
+        shell: pwsh
+        run: |
+          build\arm-printer.exe install --protocol capt --spool C:\spool-capt
+          powershell.exe -NoProfile -Command "'Hello Canon LBP2900 from Windows on ARM' | Out-Printer -Name arm-printer"
+          for ($i = 0; $i -lt 120 -and -not (Test-Path C:\spool-capt\*.bin); $i++) { Start-Sleep 1 }
+          Get-ChildItem C:\spool-capt
+          Get-Content C:\ProgramData\arm-printer\bridge.log -Tail 20
+          if (-not (Test-Path C:\spool-capt\job1.bin)) { throw "no Canon job reached the bridge" }
+          $pwg = [IO.File]::ReadAllBytes('C:\spool-capt\job1.pwg')
+          $be = { param($o) [BitConverter]::ToUInt32([byte[]]($pwg[($o + 3)..$o]), 0) }
+          $dpi, $w, $h = (& $be (4 + 276)), (& $be (4 + 372)), (& $be (4 + 376))
+          "Windows sent $w x $h at $dpi dpi"
+          if ($dpi -ne 600 -or $w -lt 4800 -or $w -gt 5100) { throw "not A4 at 600 dpi" }
+          $bin = [IO.File]::ReadAllBytes('C:\spool-capt\job1.bin')
+          if ($bin[0] -ne 0xA1 -or $bin[1] -ne 0xA1) { throw "CAPT job does not start with IDENT" }
+          build\arm-printer.exe uninstall
           Move-Item build\arm-printer.exe build\arm-printer-windows-arm64.exe
       - uses: actions/upload-artifact@v4
         if: failure()  # debugging only: never part of a release
-        with: { name: windows-spool, path: 'C:/spool/*', if-no-files-found: ignore }
+        with: { name: windows-spool, path: "C:/spool/*\nC:/spool-capt/*", if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with: { name: windows-arm64, path: build/arm-printer-windows-arm64.exe }
 

@@ -180,6 +180,134 @@ def _libusb_write(p, data):
     return sent
 
 
+# ---- two-way links (printers that answer, such as Canon CAPT) -------------------------------------------------------
+
+class _WinLink:
+    """One handle for the whole job, overlapped so a read can time out (usbprint reads block otherwise)."""
+
+    def __init__(self, path):
+        import ctypes
+        from ctypes import wintypes as w
+        self.c, self.w = ctypes, w
+        k = self.k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.CreateFileW.restype = k.CreateEventW.restype = ctypes.c_void_p
+        k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.c_void_p]
+        k.CreateEventW.argtypes = [ctypes.c_void_p, w.BOOL, w.BOOL, ctypes.c_void_p]
+        for f in (k.ReadFile, k.WriteFile):
+            f.argtypes = [ctypes.c_void_p, ctypes.c_void_p, w.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+        k.GetOverlappedResult.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, w.BOOL]
+        k.WaitForSingleObject.argtypes = [ctypes.c_void_p, w.DWORD]
+        k.CancelIoEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = k.CreateFileW(path, 0xC0000000, 3, None, 3, 0x40000000, None)  # read+write, OPEN_EXISTING, OVERLAPPED
+        if h in (None, ctypes.c_void_p(-1).value):
+            raise OSError(f'Could not open the printer (error {ctypes.get_last_error()}). Is another program printing?')
+        self.h = h
+
+    def _io(self, fn, buf, n, timeout):
+        c, w, k = self.c, self.w, self.k
+
+        class OVERLAPPED(c.Structure):
+            _fields_ = [('Internal', c.c_size_t), ('InternalHigh', c.c_size_t), ('Offset', w.DWORD),
+                        ('OffsetHigh', w.DWORD), ('hEvent', c.c_void_p)]
+        ov, got = OVERLAPPED(), w.DWORD()
+        ov.hEvent = k.CreateEventW(None, True, False, None)
+        try:
+            if not fn(self.h, buf, n, None, c.byref(ov)) and c.get_last_error() != 997:  # ERROR_IO_PENDING
+                raise OSError(f'USB error {c.get_last_error()}')
+            if k.WaitForSingleObject(ov.hEvent, int(timeout * 1000)) != 0:  # timed out: cancel, then collect
+                k.CancelIoEx(self.h, c.byref(ov))
+            k.GetOverlappedResult(self.h, c.byref(ov), c.byref(got), True)
+            return got.value
+        finally:
+            k.CloseHandle(ov.hEvent)
+
+    def send(self, data):
+        sent = 0
+        while sent < len(data):
+            chunk = data[sent:sent + 4096]
+            n = self._io(self.k.WriteFile, chunk, len(chunk), 60)
+            if not n:
+                raise OSError(f'The printer stopped taking data at {sent} of {len(data)} bytes. Switch it off and on.')
+            sent += n
+
+    def recv(self, timeout):
+        buf = self.c.create_string_buffer(65536)
+        return buf.raw[:self._io(self.k.ReadFile, buf, 65536, timeout)]
+
+    def close(self):
+        self.k.CloseHandle(self.h)
+
+
+class _FileLink:
+    """Linux /dev/usb/lp*: the usblp driver reads back from printers that answer."""
+
+    def __init__(self, path):
+        self.fd = os.open(path, os.O_RDWR)
+
+    def send(self, data):
+        sent = 0
+        while sent < len(data):
+            sent += os.write(self.fd, data[sent:sent + 4096])
+
+    def recv(self, timeout):
+        import select
+        return os.read(self.fd, 65536) if select.select([self.fd], [], [], timeout)[0] else b''
+
+    def close(self):
+        os.close(self.fd)
+
+
+class _UsbLink:
+    def __init__(self, p):
+        import usb.core, usb.util
+        self.u, self.dev, self.n = usb, p['dev'], p['interface']
+        intf = self.dev.get_active_configuration()[(self.n, 0)]
+        ep = lambda d: usb.util.find_descriptor(intf, custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == d)
+        self.out, self.inp = ep(usb.util.ENDPOINT_OUT), ep(usb.util.ENDPOINT_IN)
+        if self.inp is None:
+            raise OSError('This printer cannot answer over USB (no IN endpoint)')
+        try:
+            if self.dev.is_kernel_driver_active(self.n):
+                self.dev.detach_kernel_driver(self.n)
+        except (NotImplementedError, usb.core.USBError):
+            pass
+        usb.util.claim_interface(self.dev, self.n)
+
+    def send(self, data):
+        sent = 0
+        while sent < len(data):
+            sent += self.out.write(data[sent:sent + 4096], timeout=60000)
+
+    def recv(self, timeout):
+        try:
+            return bytes(self.inp.read(65536, timeout=int(timeout * 1000)))
+        except self.u.core.USBTimeoutError:
+            return b''
+
+    def close(self):
+        self.u.util.release_interface(self.dev, self.n)
+
+
+class open_link:
+    """with usbio.open_link(printer) as link: link.send(bytes); link.recv(timeout) -> bytes, b'' if nothing came."""
+
+    def __init__(self, p):
+        self.p = p
+
+    def __enter__(self):
+        if sys.platform == 'win32':
+            self.link = _WinLink(self.p['path'])
+        elif 'dev' in self.p:
+            self.link = _UsbLink(self.p)
+        else:
+            self.link = _FileLink(self.p['path'])
+        return self.link
+
+    def __exit__(self, *exc):
+        self.link.close()
+
+
 # ---- public ---------------------------------------------------------------------------------------------------------
 
 def printers():

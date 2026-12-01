@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-arm-printer - makes cheap USB label and receipt printers print from any app on ARM computers (Windows on ARM first).
+arm-printer - makes cheap USB label and receipt printers and Canon LBP2900 lasers print from any app on ARM computers.
+Windows on ARM first.
 
   arm-printer install             Windows: run in the background at startup and add the printer "arm-printer"
   arm-printer uninstall           Windows: remove all of that
@@ -117,6 +118,8 @@ def print_image(a):
         p, proto = protocols.choose(usbio.printers(), a.usb, a.protocol)
     except LookupError as e:
         sys.exit(str(e))
+    if proto == 'capt':
+        sys.exit('Canon CAPT printers print through the "arm-printer" printer: install, then print from any app.')
     rows = wt612.image_rows(a.image, a.width_mm)
     if proto != 'wt612':  # undo the WT612 head centring
         w = a.width_mm * protocols.DOTS_PER_MM
@@ -130,7 +133,7 @@ def main():
     ap = argparse.ArgumentParser(prog='arm-printer', description=__doc__.split('\n')[1])
     ap.add_argument('command', nargs='?', choices=('install', 'uninstall', 'list', 'print', 'serve', 'selftest'))
     ap.add_argument('image', nargs='?', help='for print: a PNG or JPG')
-    ap.add_argument('--protocol', choices=sorted(protocols.ENCODERS), help='the printer language, if it does not say')
+    ap.add_argument('--protocol', choices=protocols.LANGUAGES, help='the printer language, if it does not say')
     ap.add_argument('--usb', type=usb_id, help='use this printer (vendor:product in hex, from "list")')
     ap.add_argument('--dots', type=int, help='ESC/POS head width in dots (576 for 80 mm, 384 for 58 mm)')
     ap.add_argument('--width-mm', type=int, default=74, help='for print: label width (default 74)')
@@ -159,8 +162,8 @@ def main():
         kw = {'dots': a.dots} if a.dots else {}
         return ipp_server.serve(a.spool, a.protocol, a.usb, **kw)
     if a.command == 'selftest':
-        import ipp_server, usbio, wt612
-        wt612.selftest(); protocols.selftest(); usbio.selftest(); ipp_server.selftest()
+        import capt, ipp_server, usbio, wt612
+        wt612.selftest(); protocols.selftest(); usbio.selftest(); ipp_server.selftest(); capt.selftest()
         return print('all selftests ok')
     ap.print_help()
 

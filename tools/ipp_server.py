@@ -23,6 +23,10 @@ MEDIA = [('iso_a7_74x105mm', 7400, 10500), ('na_index-4x6_4x6in', 10160, 15240),
          ('oe_2x1-label_2x1in', 5080, 2540), ('om_100x150mm_100x150mm', 10000, 15000),
          ('om_80x50mm_80x50mm', 8000, 5000), ('om_60x40mm_60x40mm', 6000, 4000), ('om_50x30mm_50x30mm', 5000, 3000),
          ('om_40x30mm_40x30mm', 4000, 3000)]
+# what Windows is told the printer is: label printers, or an A4 office laser (Canon CAPT)
+LABEL = {'dpi': DPI, 'media': MEDIA, 'margin': 0, 'type': 'labels', 'max': (4096, 32768)}
+OFFICE = {'dpi': 600, 'media': [('iso_a4_210x297mm', 21000, 29700)], 'margin': 500, 'type': 'stationery',
+          'max': (5100, 8500)}
 
 # IPP value tags
 INT, BOOL, ENUM, RES, RANGE, BEGCOL, ENDCOL, MEMBER = 0x21, 0x22, 0x23, 0x32, 0x33, 0x34, 0x37, 0x4A
@@ -96,15 +100,16 @@ def parse(body):
 
 # ---- printer and job state ----------------------------------------------------------------------------------------
 
-def media_col(name, w, h):
+def media_col(name, w, h, margin=0, kind='labels'):
     return [(BEGCOL, 'media-size', [(INT, 'x-dimension', w), (INT, 'y-dimension', h)]),
             (KEYWORD, 'media-size-name', name),
-            (INT, 'media-bottom-margin', 0), (INT, 'media-left-margin', 0),
-            (INT, 'media-right-margin', 0), (INT, 'media-top-margin', 0),
-            (KEYWORD, 'media-source', 'main'), (KEYWORD, 'media-type', 'labels')]
+            (INT, 'media-bottom-margin', margin), (INT, 'media-left-margin', margin),
+            (INT, 'media-right-margin', margin), (INT, 'media-top-margin', margin),
+            (KEYWORD, 'media-source', 'main'), (KEYWORD, 'media-type', kind)]
 
 
-def printer_attrs(state):
+def printer_attrs(state, prof=LABEL):
+    dpi, media, col = prof['dpi'], prof['media'], [(*m, prof['margin'], prof['type']) for m in prof['media']]
     p = attr(URI_T, 'printer-uri-supported', URI) + attr(KEYWORD, 'uri-security-supported', 'none')
     p += attr(KEYWORD, 'uri-authentication-supported', 'none')
     p += attr(NAME, 'printer-name', MODEL) + attr(TEXT, 'printer-info', MODEL)
@@ -123,8 +128,8 @@ def printer_attrs(state):
     p += attr(KEYWORD, 'compression-supported', 'none') + attr(KEYWORD, 'pdl-override-supported', 'attempted')
     p += attr(BOOL, 'multiple-document-jobs-supported', False) + attr(BOOL, 'color-supported', False)
     p += attr(KEYWORD, 'pwg-raster-document-type-supported', 'sgray_8')
-    p += attr(RES, 'pwg-raster-document-resolution-supported', DPI) + attr(KEYWORD, 'pwg-raster-document-sheet-back', 'normal')
-    p += attr(RES, 'printer-resolution-default', DPI) + attr(RES, 'printer-resolution-supported', DPI)
+    p += attr(RES, 'pwg-raster-document-resolution-supported', dpi) + attr(KEYWORD, 'pwg-raster-document-sheet-back', 'normal')
+    p += attr(RES, 'printer-resolution-default', dpi) + attr(RES, 'printer-resolution-supported', dpi)
     p += attr(KEYWORD, 'print-color-mode-default', 'monochrome') + attr(KEYWORD, 'print-color-mode-supported', 'monochrome')
     p += attr(ENUM, 'print-quality-default', 4) + attr(ENUM, 'print-quality-supported', 4)
     p += attr(KEYWORD, 'sides-default', 'one-sided') + attr(KEYWORD, 'sides-supported', 'one-sided')
@@ -132,14 +137,14 @@ def printer_attrs(state):
     p += attr(ENUM, 'orientation-requested-default', 3) + attr(ENUM, 'orientation-requested-supported', 3, 4)
     p += attr(ENUM, 'finishings-default', 3) + attr(ENUM, 'finishings-supported', 3)
     p += attr(KEYWORD, 'output-bin-default', 'face-up') + attr(KEYWORD, 'output-bin-supported', 'face-up')
-    p += attr(KEYWORD, 'media-default', MEDIA[0][0]) + attr(KEYWORD, 'media-supported', *[m[0] for m in MEDIA])
-    p += attr(KEYWORD, 'media-ready', MEDIA[0][0])
-    p += attr(KEYWORD, 'media-source-supported', 'main') + attr(KEYWORD, 'media-type-supported', 'labels')
+    p += attr(KEYWORD, 'media-default', media[0][0]) + attr(KEYWORD, 'media-supported', *[m[0] for m in media])
+    p += attr(KEYWORD, 'media-ready', media[0][0])
+    p += attr(KEYWORD, 'media-source-supported', 'main') + attr(KEYWORD, 'media-type-supported', prof['type'])
     for n in ('bottom', 'left', 'right', 'top'):
-        p += attr(INT, f'media-{n}-margin-supported', 0)
-    p += attr(BEGCOL, 'media-col-default', media_col(*MEDIA[0]))
-    p += attr(BEGCOL, 'media-col-ready', media_col(*MEDIA[0]))
-    p += attr(BEGCOL, 'media-col-database', *[media_col(*m) for m in MEDIA])
+        p += attr(INT, f'media-{n}-margin-supported', prof['margin'])
+    p += attr(BEGCOL, 'media-col-default', media_col(*col[0]))
+    p += attr(BEGCOL, 'media-col-ready', media_col(*col[0]))
+    p += attr(BEGCOL, 'media-col-database', *[media_col(*m) for m in col])
     p += attr(KEYWORD, 'media-col-supported', 'media-size', 'media-bottom-margin', 'media-left-margin',
               'media-right-margin', 'media-top-margin', 'media-source', 'media-type')
     p += attr(KEYWORD, 'job-creation-attributes-supported', 'copies', 'media', 'media-col', 'orientation-requested',
@@ -194,7 +199,7 @@ class Jobs:
 
 # ---- PWG raster -> WT612 --------------------------------------------------------------------------------------------
 
-def pwg_pages(data):
+def pwg_pages(data, max_size=LABEL['max']):
     """Yields (width, height, rows) per page of an 8-bit gray PWG raster stream; rows are bytes, 0 = black."""
     if data[:4] != b'RaS2':
         raise ValueError(f'not PWG raster (starts {data[:4]!r})')
@@ -205,8 +210,8 @@ def pwg_pages(data):
         bpp, bpl = struct.unpack('>I', h[388:392])[0], struct.unpack('>I', h[392:396])[0]
         if bpp != 8:
             raise ValueError(f'{bpp} bits per pixel; only 8-bit gray is supported')
-        if not (0 < width <= 4096 and 0 < height <= 32768 and bpl == width):  # labels and receipts, not posters
-            raise ValueError(f'page {width} x {height} ({bpl} bytes a line) is not a label or receipt size')
+        if not (0 < width <= max_size[0] and 0 < height <= max_size[1] and bpl == width):  # no posters
+            raise ValueError(f'page {width} x {height} ({bpl} bytes a line) is too big for this printer')
         rows = []
         while len(rows) < height:
             repeat = data[i] + 1; i += 1
@@ -300,6 +305,16 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         super().__init__(('127.0.0.1', PORT), Handler)  # local only: nothing on the network can print or probe
         self.spool, self.jobs, self.print_lock = spool, Jobs(), threading.Lock()
         self.protocol, self.usb_id, self.dots = protocol, usb_id, dots
+        self.prof = OFFICE if protocol == 'capt' else LABEL if protocol else None  # None: from the printer, once seen
+
+    def profile(self):
+        """Label or A4 office: from --protocol, else from the first printer seen (never re-read during a job)."""
+        if self.prof is None and not self.spool and not self.print_lock.locked():
+            try:
+                self.prof = OFFICE if self.target()[1] == 'capt' else LABEL
+            except (LookupError, OSError, SystemExit):
+                return LABEL  # no printer yet: ask again next time
+        return self.prof or LABEL
 
     def target(self):
         """The USB printer to use now and the language it speaks (looked up per job: printers come and go)."""
@@ -313,20 +328,20 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         log(name, {k: v for k, v in attrs.items() if k not in ('attributes-charset', 'attributes-natural-language')},
             f'{len(doc)} bytes' if doc else '')
         if op == 0x0B:
-            return 0, [(0x04, filtered(printer_attrs(4 if self.print_lock.locked() else 3),
+            return 0, [(0x04, filtered(printer_attrs(4 if self.print_lock.locked() else 3, self.profile()),
                                       attrs.get('requested-attributes')))]
         if op == 0x04:
             return 0, []
         if op in (0x02, 0x05):
             jid = self.jobs.new((attrs.get('job-name') or ['label'])[0])
             if op == 0x02:
-                self.run(jid, doc)
+                self.start(jid, doc)
             return 0, [(0x02, self.jobs.attrs(jid))]
         jid = (attrs.get('job-id') or [0])[0]
         if op == 0x06:
             if jid not in self.jobs.jobs:
                 return 0x0406, []  # client-error-not-found
-            self.run(jid, doc)
+            self.start(jid, doc)
             return 0, [(0x02, self.jobs.attrs(jid))]
         if op == 0x09:
             return (0, [(0x02, self.jobs.attrs(jid))]) if jid in self.jobs.jobs else (0x0406, [])
@@ -338,23 +353,51 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             return 0, []
         return 0x0501, []  # server-error-operation-not-supported
 
+    def start(self, jid, doc):
+        """Label jobs print before the reply (a second at most); a laser page takes longer, so it runs alongside."""
+        if self.profile() is OFFICE:
+            self.jobs.jobs[jid].update(state=5, reason='job-printing')
+            threading.Thread(target=self.run, args=(jid, doc), daemon=True).start()
+        else:
+            self.run(jid, doc)
+
     def run(self, jid, doc):
         job = self.jobs.jobs[jid]
         job.update(state=5, reason='job-printing')
         try:
             with self.print_lock:
                 printer, proto = self.target()
-                data, pages = job_bytes(doc, proto, self.dots)
+                if proto == 'capt':
+                    data, pages, sent = capt_job(printer, doc, self.spool)
+                else:
+                    data, pages = job_bytes(doc, proto, self.dots)
+                    sent = len(data)
                 if self.spool:
                     save_spool(self.spool, jid, doc, data, pages)
-                else:
+                elif proto != 'capt':
                     import usbio
                     usbio.write(printer, data)
             job.update(state=9, reason='job-completed-successfully')
-            log(f'job {jid}: {len(pages)} page(s), {len(data)} bytes of {proto}')
+            log(f'job {jid}: {len(pages)} page(s), {sent} bytes of {proto}')
         except BaseException as e:  # SystemExit from the USB code included: keep serving
             job.update(state=8, reason='aborted-by-system')
             log(f'job {jid} failed: {e}')
+
+
+def capt_job(printer, doc, spool=None):
+    """Canon CAPT: a conversation with the printer, not a byte stream. With spool, a fake printer answers instead
+    and the bytes it was sent are kept for the spool folder."""
+    import capt
+    pages = list(pwg_pages(doc, OFFICE['max']))
+    if spool:
+        link = capt.FakePrinter()
+        capt.print_pages(link, pages, 'LBP2900')
+        return bytes(link.sent), pages, len(link.sent)
+    import usbio
+    fields = dict(f.split(':', 1) for f in printer['device_id'].split(';') if ':' in f)
+    model = (fields.get('MDL') or fields.get('MODEL') or 'LBP2900').strip()
+    with usbio.open_link(printer) as link:
+        return b'', pages, capt.print_pages(link, pages, model)
 
 
 def save_spool(d, jid, doc, data, pages):

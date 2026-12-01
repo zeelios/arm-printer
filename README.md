@@ -16,9 +16,15 @@ with its own built-in driver, and arm-printer turns each page into the printer's
 | ESC/POS | almost every receipt printer | Untested: please report |
 | ZPL / EPL | Zebra and compatible label printers | Untested: please report |
 | CPCL | mobile label printers | Untested: please report |
+| CAPT | Canon LBP2900, LBP3000 (A4 lasers) | Windows on ARM. Untested: please report |
 
 Most printers say which language they speak; arm-printer reads that and picks it. "Untested" means the output follows
-the language's public manual and is checked byte by byte, but nobody has printed on that printer yet.
+the language's public manual (for CAPT: matches [captdriver](https://github.com/mounaiban/captdriver)'s output byte
+for byte) and is checked automatically, but nobody has printed on that printer through arm-printer yet. On ARM Linux,
+Canon LBP2900 owners can use captdriver itself.
+
+**Does your printer work?** [Send a printer report](https://github.com/zeelios/arm-printer/issues/new?template=printer-report.yml):
+it is how each printer moves from "untested" to "tested".
 
 ## Download
 
@@ -62,7 +68,7 @@ Or add the printer in your desktop's printer settings and pick the same driver. 
 1. Plug the printer in and switch it on.
 2. Double-click `arm-printer-windows-arm64.exe` and accept the administrator prompt. If SmartScreen warns, click
    **More info → Run anyway** (the file is not signed yet).
-3. Print from any app to the printer **arm-printer**. Pick your label size and scale 100 %.
+3. Print from any app to the printer **arm-printer**. Pick your label size (Canon: A4) and scale 100 %.
 
 It starts with Windows from then on. Remove it with `arm-printer-windows-arm64.exe uninstall`. More from a terminal:
 
@@ -136,10 +142,17 @@ By testing on the printer and reading what the vendor's drivers send, for intero
 follows [rastertotspl](https://github.com/mike-marcacci/rastertotspl) by Mike Marcacci (Apache-2.0), a native driver
 for TSPL printers that solved the same "Intel-only filter" problem for another label printer.
 
-Not affiliated with or endorsed by Xprinter, Noble, Shininger or WeiTing. Product names are trademarks of their owners.
+Canon CAPT support (`tools/capt.py`) is a Python port of [captdriver](https://github.com/mounaiban/captdriver) by
+Alexey Galakhov, Alexei Gordeev, Vitaliy Tomin, Moses Chong and contributors, which built on reverse-engineering by
+Nicolas Boichat and Benoit Bolsee. No Canon files are used.
+
+Not affiliated with or endorsed by Xprinter, Noble, Shininger, WeiTing or Canon. Product names are trademarks of their
+owners.
 
 <img src="docs/brand/printers.png" alt="Speaks the printer languages used by Xprinter, Zebra, Epson, TSC, HPRT, Rongta, Gainscha, iDPRT, Munbyn and Bixolon. Not affiliated; tested so far on an Xprinter TP732H." width="100%">
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE).
+Apache License 2.0, see [LICENSE](LICENSE), except `tools/capt.py`, which is GPL-3.0-or-later like the captdriver
+code it is ported from ([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)). The Windows `.exe` includes it, so the `.exe` as
+a whole is distributed under GPL-3.0-or-later; its full source is this repository.
