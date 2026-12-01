@@ -1,5 +1,7 @@
 # arm-printer
 
+<img src="docs/brand/hero.png" alt="arm-printer: cheap USB printers, any ARM computer, any app. Six printer languages: WT612 (tested), TSPL, ESC/POS, ZPL, EPL, CPCL." width="100%">
+
 Makes cheap USB **label and receipt printers** print from any app on **ARM computers** their makers never wrote drivers
 for: **Windows on ARM** (Snapdragon laptops), **Apple silicon Macs** and **ARM64 Linux**. No vendor code, no driver
 signing, free.
@@ -135,6 +137,8 @@ follows [rastertotspl](https://github.com/mike-marcacci/rastertotspl) by Mike Ma
 for TSPL printers that solved the same "Intel-only filter" problem for another label printer.
 
 Not affiliated with or endorsed by Xprinter, Noble, Shininger or WeiTing. Product names are trademarks of their owners.
+
+<img src="docs/brand/printers.png" alt="Speaks the printer languages used by Xprinter, Zebra, Epson, TSC, HPRT, Rongta, Gainscha, iDPRT, Munbyn and Bixolon. Not affiliated; tested so far on an Xprinter TP732H." width="100%">
 
 ## License
 

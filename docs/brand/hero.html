@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="hz:slide-selector" content=".slide">
+<title>arm-printer hero</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700;800&family=Inter:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#F7F4ED; --ink:#1C1917; --teal:#0D9488; --stone:#D6D3D1; --mute:#57534E; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); }
+  .slide { position:relative; width:1280px; height:640px; overflow:hidden; background:var(--bg); color:var(--ink);
+           font-family:'Be Vietnam Pro', sans-serif; }
+  .label { position:absolute; left:80px; top:64px; font-weight:600; font-size:17px; letter-spacing:.14em;
+           text-transform:uppercase; color:var(--mute); }
+  .label b { color:var(--teal); font-weight:700; }
+  h1 { position:absolute; left:76px; top:116px; width:700px; font-weight:800; font-size:66px; line-height:1.04;
+       letter-spacing:-.03em; }
+  .sub { position:absolute; left:80px; top:352px; width:600px; font-family:'Inter', sans-serif; font-weight:500;
+         font-size:21px; line-height:1.5; color:var(--mute); }
+  .hero { position:absolute; right:56px; top:-70px; font-weight:800; font-size:560px; line-height:1; letter-spacing:-.05em;
+          color:var(--teal); }
+  .hero-label { position:absolute; left:900px; width:300px; top:430px; font-weight:700; font-size:22px; text-align:right; }
+  /* the measure: six equal segments, one per printer language, to scale */
+  .measure { position:absolute; left:80px; right:80px; bottom:88px; display:flex; gap:6px; }
+  .seg { flex:1; }
+  .seg i { display:block; height:14px; background:var(--teal); }
+  .seg span { display:block; margin-top:12px; font-family:'Inter', sans-serif; font-weight:600; font-size:16px;
+              letter-spacing:.06em; color:var(--ink); }
+  .seg b { color:var(--teal); font-weight:600; }
+  .url { position:absolute; left:80px; bottom:36px; font-family:'Inter', sans-serif; font-weight:500; font-size:16px;
+         color:var(--mute); }
+  .free { position:absolute; left:900px; width:300px; text-align:right; bottom:36px; font-family:'Inter', sans-serif; font-weight:600; font-size:16px;
+          color:var(--mute); }
+</style></head>
+<body>
+<div class="slide" data-canvas-width="1280" data-canvas-height="640">
+  <div class="label"><b>Zeelios</b> &nbsp;/&nbsp; open source</div>
+  <h1>Cheap USB printers.<br>Any ARM computer.<br>Any app.</h1>
+  <p class="sub">A free bridge for label and receipt printers on Windows on ARM, Apple silicon and ARM64 Linux.
+     No vendor drivers, nothing to sign.</p>
+  <div class="hero">6</div>
+  <div class="hero-label">printer languages</div>
+  <div class="measure">
+    <div class="seg tested"><i></i><span>WT612 <b>· tested</b></span></div>
+    <div class="seg"><i></i><span>TSPL</span></div>
+    <div class="seg"><i></i><span>ESC/POS</span></div>
+    <div class="seg"><i></i><span>ZPL</span></div>
+    <div class="seg"><i></i><span>EPL</span></div>
+    <div class="seg"><i></i><span>CPCL</span></div>
+  </div>
+  <div class="url">github.com/zeelios/arm-printer</div>
+  <div class="free">Free · Apache-2.0</div>
+</div>
+</body></html>
