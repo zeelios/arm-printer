@@ -1,8 +1,22 @@
 # arm-printer
 
-A native driver for **WeiTing WT612 thermal label printers** (sold as the **Xprinter / Noble TP732H**) on computers
-the vendor never built a working driver for: **Apple silicon Macs**, **ARM64 Linux** machines such as the NVIDIA DGX
-Spark, and anything else that can run CUPS. It is plain C against CUPS, with no vendor code.
+Makes cheap USB **label and receipt printers** print from any app on **ARM computers** their makers never wrote drivers
+for: **Windows on ARM** (Snapdragon laptops), **Apple silicon Macs** and **ARM64 Linux**. No vendor code, no driver
+signing, free.
+
+On Windows it runs a small background program that shows up as a standard driverless printer. Windows prints to it
+with its own built-in driver, and arm-printer turns each page into the printer's own language and sends it over USB.
+
+| Printer language | Typical printers | Status |
+|------------------|------------------|--------|
+| WT612 | Xprinter / Noble TP732H (WeiTing heads) | **Tested** on a TP732H |
+| TSPL | most Chinese label printers: Xprinter, HPRT, iDPRT, Munbyn… | Untested: please report |
+| ESC/POS | almost every receipt printer | Untested: please report |
+| ZPL / EPL | Zebra and compatible label printers | Untested: please report |
+| CPCL | mobile label printers | Untested: please report |
+
+Most printers say which language they speak; arm-printer reads that and picks it. "Untested" means the output follows
+the language's public manual and is checked byte by byte, but nobody has printed on that printer yet.
 
 ## Download
 
@@ -13,12 +27,11 @@ Free, from the [latest release](https://github.com/zeelios/arm-printer/releases/
 | macOS 11+ (Apple silicon and Intel) | `arm-printer-macos-universal.pkg` | **Tested** on a TP732H (Apple silicon, macOS 27) |
 | Ubuntu / Debian, ARM64 | `arm-printer-linux-arm64.deb` | Builds and installs; not yet tested with a printer |
 | Ubuntu / Debian, x86-64 | `arm-printer-linux-amd64.deb` | Builds and installs; not yet tested with a printer |
-| Windows 11 on ARM | `wt612-windows-arm64.exe` | Experimental: prints images, not from any app |
+| Windows 11 on ARM (Snapdragon) | `arm-printer-windows-arm64.exe` | Prints from any app; installs and prints in our Windows ARM test machine, not yet on a real printer |
 
 `SHA256SUMS` lists the checksum of every file.
 
-Printers: tested on a **TP732H** (USB `1a86:c200`, self-test shows `WT612…`). Other WeiTing/Noble models with a
-640-dot head will probably work.
+The macOS and Linux packages are the WT612 CUPS driver; the other printer languages come to them next.
 
 ## Install
 
@@ -42,17 +55,20 @@ sudo lpadmin -p TP732 -E -v "$(lpinfo -v | awk '/USB%20Printer%20WT/{print $2; e
 
 Or add the printer in your desktop's printer settings and pick the same driver. Uninstall: `sudo apt remove arm-printer`.
 
-### Windows 11 on ARM (experimental)
+### Windows 11 on ARM (Snapdragon)
 
-Windows has no CUPS, so this is a small command-line tool that prints an image, not a driver for every app. It talks
-to the printer through Windows' built-in USB printer support: plug the printer in, nothing else to install.
+1. Plug the printer in and switch it on.
+2. Double-click `arm-printer-windows-arm64.exe` and accept the administrator prompt. If SmartScreen warns, click
+   **More info → Run anyway** (the file is not signed yet).
+3. Print from any app to the printer **arm-printer**. Pick your label size and scale 100 %.
+
+It starts with Windows from then on. Remove it with `arm-printer-windows-arm64.exe uninstall`. More from a terminal:
 
 ```bat
-wt612-windows-arm64.exe --test-print
-wt612-windows-arm64.exe label.png
+arm-printer-windows-arm64.exe list                    :: printers found and the language each speaks
+arm-printer-windows-arm64.exe install --protocol tspl :: if your printer does not say (or says wrongly)
+arm-printer-windows-arm64.exe install --dots 384      :: 58 mm receipt printers (80 mm is the default)
 ```
-
-If SmartScreen warns, click **More info → Run anyway**. Reports from Windows on ARM users are welcome.
 
 ### From source (any system with CUPS)
 
@@ -78,7 +94,7 @@ The same wall stands in front of anyone with a cheap label printer and an ARM co
 printer actually wants (the vendor's "WT612" command set, see [docs/PROTOCOL.md](docs/PROTOCOL.md)), wrote a small
 CUPS filter for it, and tuned it on the real printer until labels came out right.
 
-## Printing
+## Printing on the TP732H
 
 Print with **paper size A7** (74 × 105 mm, the default) and **scale 100 % / Actual size**. Options in the print dialog:
 
@@ -90,21 +106,24 @@ Print with **paper size A7** (74 × 105 mm, the default) and **scale 100 % / Act
 
 Other sizes from 1 × 1 in to 4 × 8 in are available, plus custom sizes up to the head width.
 
-## Printing without a driver: `tools/wt612.py`
+## Without installing: `tools/armprinter.py`
 
-For quick tests and debugging on any system (`pip install pyusb pillow`):
+The same program runs from source on any system with Python 3 (`pip install pillow`, plus `pyusb` on macOS):
 
 ```sh
-python3 tools/wt612.py --selftest          # checks the encoder, needs no printer
-python3 tools/wt612.py --test-print        # border, bars and a checkerboard, straight over USB
-python3 tools/wt612.py label.png --out page.bin   # write the printer bytes to a file
+python3 tools/armprinter.py selftest           # checks every encoder; needs no printer
+python3 tools/armprinter.py list               # USB printers and their languages
+python3 tools/armprinter.py print label.png    # print an image now
+python3 tools/armprinter.py serve              # the driverless printer on 127.0.0.1:8631
 ```
 
 ## Troubleshooting
 
-* **Labels feed but stay blank, or nothing moves:** the printer may be stuck on data it did not understand (another
+* **Wrong or garbled output:** run `list`. If the language shown is wrong, reinstall with `--protocol`, and open an
+  issue with the `list` output so the printer can be added to `tools/protocols.py`.
+* **TP732H: labels feed but stay blank, or nothing moves:** the printer may be stuck on data it did not understand (another
   driver, a TSPL test, an `ESC @`). Switch it off, unplug the power for 30 seconds, switch it on, print again.
-* **Faint or streaky print:** raise Print Darkness to 900, and clean the print head (cold) with isopropyl alcohol;
+* **TP732H: faint or streaky print:** raise Print Darkness to 900, and clean the print head (cold) with isopropyl alcohol;
   label glue on the head causes white streaks. Large solid black areas always print a little grey on this printer.
 * **Self-test page:** switch the printer off, hold FEED, switch it on. It shows the firmware, head width and USB ID.
 

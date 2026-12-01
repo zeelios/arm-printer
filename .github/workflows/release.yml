@@ -73,19 +73,42 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', architecture: arm64 }
       - run: pip install pyinstaller pillow
-      - run: pyinstaller --onefile --name wt612 --distpath build tools/wt612.py
+      - run: pyinstaller --onefile --name arm-printer --paths tools --distpath build tools/armprinter.py
       - name: Check the exe
         shell: pwsh
         run: |
-          build\wt612.exe --selftest
-          build\wt612.exe --test-print --out expected.bin
+          build\arm-printer.exe selftest
+          build\arm-printer.exe list
           # no printer on the runner: this exercises the Windows USB lookup and must end in "No printer"
-          $out = build\wt612.exe --test-print 2>&1 | Out-String; $out
-          if ($out -notmatch 'No printer 1a86:c200') { throw "USB lookup failed" }
+          $out = build\arm-printer.exe print README.md --protocol wt612 2>&1 | Out-String; $out
+          if ($out -notmatch 'No printer at all on USB') { throw "USB lookup failed" }
           $global:LASTEXITCODE = 0  # that exit 1 was expected
-          Move-Item build\wt612.exe build\wt612-windows-arm64.exe
+      - name: Install it as a user would, then print from Windows through its built-in driver
+        shell: pwsh
+        run: |
+          build\arm-printer.exe install --protocol tspl --spool C:\spool
+          Get-ScheduledTask arm-printer | Format-List TaskName, State
+          $limit = (Get-ScheduledTask arm-printer).Settings.ExecutionTimeLimit
+          if ($limit -ne 'PT0S') { throw "Windows would stop the bridge after $limit" }
+          Get-Printer arm-printer | Format-List Name, DriverName, PrinterStatus
+          powershell.exe -NoProfile -Command "'Hello from Windows on ARM' | Out-Printer -Name arm-printer"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path C:\spool\*.bin); $i++) { Start-Sleep 1 }
+          Get-ChildItem C:\spool
+          if (-not (Test-Path C:\spool\*.bin)) { throw "no job reached the bridge" }
+          if (-not (Select-String -Path C:\spool\job1.bin -Pattern '^SIZE ' -Quiet)) { throw "not TSPL" }
+          Get-Content C:\ProgramData\arm-printer\bridge.log
+          # a web page's plain POST to the bridge must be refused
+          $code = try { (Invoke-WebRequest -Method Post -Uri http://127.0.0.1:8631/ipp/print -Body 'x' -ContentType 'text/plain').StatusCode } catch { [int]$_.Exception.Response.StatusCode }
+          if ($code -ne 403) { throw "bridge took a text/plain POST ($code)" }
+          build\arm-printer.exe uninstall
+          if (Get-Printer arm-printer -ErrorAction SilentlyContinue) { throw "uninstall left the printer" }
+          if (Get-ScheduledTask arm-printer -ErrorAction SilentlyContinue) { throw "uninstall left the task" }
+          Move-Item build\arm-printer.exe build\arm-printer-windows-arm64.exe
       - uses: actions/upload-artifact@v4
-        with: { name: windows-arm64, path: build/wt612-windows-arm64.exe }
+        if: failure()  # debugging only: never part of a release
+        with: { name: windows-spool, path: 'C:/spool/*', if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-arm64, path: build/arm-printer-windows-arm64.exe }
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
