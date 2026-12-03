@@ -22,10 +22,10 @@ All numbers are bytes in hex unless written as text. Commands are sent in this o
 | Bytes                         | Meaning |
 |-------------------------------|---------|
 | `00` × 1000                   | Clears anything an earlier, unfinished job left in the printer. |
-| `@SMS` hH hL `0D 0A`          | Print darkness, big-endian. On a TP732H the print gets darker up to about **900** and **paler again above ~1000** (1200 to 2500 came out lighter). The vendor's Windows driver sends 725 for 640-dot heads. |
-| `@S~~` d                      | The vendor's "density", 0-100. No visible effect on a TP732H. No line ending. |
-| `@SGS` `08` `0D 0A`           | Black and white. |
-| `@STP` `0D 0A`                | Gray table: empty in black and white. |
+| `@SMS` hH hL `0D 0A`          | "Speed" in the vendor's driver, big-endian; it behaves like time per row. On a TP732H the print gets darker up to about **900** and **paler again above ~1000** (1200 to 2500 came out lighter). The vendor's Windows driver sends 725 for 640-dot heads. |
+| `@S~~` d                      | The vendor's "density", 0-100; its driver sends 69. No visible effect seen on a TP732H. No line ending. |
+| `@SGS` n `0D 0A`              | The highest dot level the rows use. The vendor's driver sends `02` for black and white (black is level 1; level 2 is meant for long black runs) and up to `08` for gray. This driver sends `08` and prints black at level 4 (1 to 7 can be chosen). |
+| `@STP` 16 bytes `0D 0A`       | Heat table, 8 + 8 values. The vendor's driver always sends `5A 0A 14 14 14 14 14 14` `5A 64 50 50 50 50 50 50`. The printer also accepts none, but then prints faded. By the look of it value k of each half belongs to dot level k. This driver sends `5A 05 0A 14 28 3C 50 64` `5A 64 64 64 64 64 64 64` (second half 100 at every level), the table that printed best of the 5 calibration labels (`tools/wt612.py --calibrate`, label 4, 3 Dec 2026). What the first half does is not known. |
 | `@SPP` t                      | Paper: `00` gap labels, `01` black mark, `02` continuous. No line ending. |
 | `@<` `FF FF` `0D 0A` rL rH     | Page start, then the number of rows, little-endian. |
 | `#<` … `#>`                   | One row (see below), repeated for every row. |
@@ -37,12 +37,10 @@ Every row covers the whole head: **640 dots** on a TP732H (the self-test page sh
 592 dots wide, so it is centred with 24 blank dots on each side. Between `#<` and `#>` the dots are run-length coded,
 left to right:
 
-| Code    | Dots |
-|---------|------|
-| `00`    | 1 white |
-| `01`    | 1 black |
-| `80` n  | n+1 white (n ≤ 251, so at most 252 per code) |
-| `81` n  | n+1 black |
+| Code       | Dots |
+|------------|------|
+| level      | 1 dot at that level: `00` white, `01` and up printed |
+| `80`+level, n | n+1 dots at that level (this driver keeps n ≤ 251; the vendor's goes to 255) |
 
 An all-white row is `80 FB 80 FB 80 87` (252 + 252 + 136 = 640).
 

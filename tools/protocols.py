@@ -73,7 +73,7 @@ def cpcl(rows, **_):
 
 def wt612(rows, darkness=900, **_):
     import wt612 as w
-    return w.page(w.centred(rows), darkness)
+    return w.page([[d * w.LEVEL for d in r] for r in w.centred(rows)], darkness)
 
 
 ENCODERS = {'wt612': wt612, 'tspl': tspl, 'escpos': escpos, 'zpl': zpl, 'epl': epl, 'cpcl': cpcl}

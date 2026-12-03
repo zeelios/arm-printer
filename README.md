@@ -108,7 +108,10 @@ Print with **paper size A7** (74 × 105 mm, the default) and **scale 100 % / Act
 
 | Option | Default | Notes |
 |--------|---------|-------|
-| Print Darkness | **900** | Darkest on a TP732H. Lower (650-850) prints lighter and faster. Values above ~1000 print *paler*, so they are not offered. |
+| Heat Level of Black | **4** | Which of 7 heat levels black dots are printed at. Each level has its own pair of values in the heat table. Try the others if print is faint or too heavy. |
+| Heat Table | Tuned | The 16 heat values sent with every page. *Tuned* gives every level full heat (100) and printed clearly darker in tests; *Windows driver* is the vendor's table; *None* leaves the printer's own, which prints faded. |
+| Heat Time per Row | **900** | Darkest on a TP732H. Lower (650-850) prints lighter and faster. Values above ~1000 print *paler*, so they are not offered. |
+| Density | 100 | The vendor's density setting (its Windows driver sends 69). Little visible effect on a TP732H. |
 | Paper Type | Gap labels | Black mark and continuous are also available. |
 | Turn Label 180 Degrees | On | The printer lays images down upside down; this turns them back. |
 
@@ -131,8 +134,10 @@ python3 tools/armprinter.py serve              # the driverless printer on 127.0
   issue with the `list` output so the printer can be added to `tools/protocols.py`.
 * **TP732H: labels feed but stay blank, or nothing moves:** the printer may be stuck on data it did not understand (another
   driver, a TSPL test, an `ESC @`). Switch it off, unplug the power for 30 seconds, switch it on, print again.
-* **TP732H: faint or streaky print:** raise Print Darkness to 900, and clean the print head (cold) with isopropyl alcohol;
-  label glue on the head causes white streaks. Large solid black areas always print a little grey on this printer.
+* **TP732H: faint or streaky print:** keep Heat Table on Tuned and Heat Time per Row at 900, then try the other Heat
+  Levels of Black. `python3 tools/wt612.py --calibrate` prints 5 test labels with every level side by side (label 4
+  is the default table). Clean the print head (cold) with isopropyl alcohol; label glue on the head causes white
+  streaks. Large solid black areas always print a little grey on this printer.
 * **Self-test page:** switch the printer off, hold FEED, switch it on. It shows the firmware, head width and USB ID.
 
 ## How it was worked out

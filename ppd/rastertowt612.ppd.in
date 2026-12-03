@@ -148,15 +148,42 @@
 
 *OpenGroup: PageSet/Print Options
 
-*OpenUI *HeatTime/Print Darkness: PickOne
+*OpenUI *DotLevel/Heat Level of Black: PickOne
+*OrderDependency: 20 AnySetup *DotLevel
+*DefaultDotLevel: 4
+*DotLevel 1/1 (strip 4-L1 of the test labels): ""
+*DotLevel 2/2: ""
+*DotLevel 3/3: ""
+*DotLevel 4/4 (default): ""
+*DotLevel 5/5: ""
+*DotLevel 6/6: ""
+*DotLevel 7/7 (strip 4-L7): ""
+*CloseUI: *DotLevel
+
+*OpenUI *HeatTable/Heat Table: PickOne
+*OrderDependency: 20 AnySetup *HeatTable
+*DefaultHeatTable: 1
+*HeatTable 1/Tuned (full heat at every level): ""
+*HeatTable 2/Windows driver: ""
+*HeatTable 0/None (printer's own, faded): ""
+*CloseUI: *HeatTable
+
+*OpenUI *HeatTime/Heat Time per Row: PickOne
 *OrderDependency: 20 AnySetup *HeatTime
 *DefaultHeatTime: 900
-*HeatTime 650/650 (lightest, fastest): ""
+*HeatTime 650/650 (fastest, lightest): ""
 *HeatTime 725/725 (Windows driver default): ""
 *HeatTime 800/800: ""
 *HeatTime 850/850: ""
-*HeatTime 900/900 (darkest): ""
+*HeatTime 900/900 (slowest, darkest): ""
 *CloseUI: *HeatTime
+
+*OpenUI *Density/Density: PickOne
+*OrderDependency: 20 AnySetup *Density
+*DefaultDensity: 100
+*Density 69/69 (Windows driver default): ""
+*Density 100/100: ""
+*CloseUI: *Density
 
 *OpenUI *PaperType/Paper Type: PickOne
 *OrderDependency: 20 AnySetup *PaperType

@@ -1,6 +1,6 @@
 /*
- * Tests for the WT612 row coder in src/rastertowt612.c: every row decodes back to the same dots, runs never exceed
- * 252 dots, and known rows give the bytes the printer was seen to accept.
+ * Tests for the WT612 row coder in src/rastertowt612.c: every row decodes back to the same dot levels, runs never
+ * exceed 252 dots, and known rows give the bytes the printer was seen to accept.
  * Build: cc -DWT612_NO_MAIN tests/wt612_test.c src/rastertowt612.c -lcups
  */
 #include <stdio.h>
@@ -14,9 +14,9 @@ static int decode(const unsigned char *c, size_t n, unsigned char *dots) {
   size_t i = 0;
   int x = 0;
   while (i < n) {
-    if (c[i] == 0x00 || c[i] == 0x01) { if (x >= HEAD_DOTS) return -1; dots[x++] = c[i]; i++; continue; }
-    if ((c[i] != 0x80 && c[i] != 0x81) || i + 1 >= n || c[i + 1] > 251) return -1;
-    for (int k = 0; k <= c[i + 1]; k++) { if (x >= HEAD_DOTS) return -1; dots[x++] = c[i] & 1; }
+    if (c[i] < 8) { if (x >= HEAD_DOTS) return -1; dots[x++] = c[i]; i++; continue; }
+    if ((c[i] & 0xF8) != 0x80 || i + 1 >= n || c[i + 1] > 251) return -1;
+    for (int k = 0; k <= c[i + 1]; k++) { if (x >= HEAD_DOTS) return -1; dots[x++] = c[i] & 0x7F; }
     i += 2;
   }
   return x;
@@ -43,6 +43,14 @@ int main(void) {
   n = wt612_encode_row(row, code);
   check("all black: same runs, black codes", n == 6 && !memcmp(code, "\x81\xfb\x81\xfb\x81\x87", 6));
 
+  memset(row, 4, sizeof row);
+  n = wt612_encode_row(row, code);
+  check("all at dot level 4: same runs, level in the code", n == 6 && !memcmp(code, "\x84\xfb\x84\xfb\x84\x87", 6));
+
+  for (int x = 0; x < HEAD_DOTS; x++) row[x] = x % 8;
+  n = wt612_encode_row(row, code);
+  check("levels 0-7 in turn: one byte per dot", n == HEAD_DOTS && code[7] == 0x07 && roundtrip(row));
+
   for (int x = 0; x < HEAD_DOTS; x++) row[x] = x & 1;
   n = wt612_encode_row(row, code);
   check("alternating: one byte per dot", n == HEAD_DOTS && code[0] == 0x00 && code[1] == 0x01 && roundtrip(row));
@@ -55,7 +63,7 @@ int main(void) {
   int all = 1;
   for (int t = 0; t < 2000; t++) {
     int p = rand() % 100;
-    for (int x = 0; x < HEAD_DOTS; x++) row[x] = (rand() % 100) < p;
+    for (int x = 0; x < HEAD_DOTS; x++) row[x] = (rand() % 100) < p ? 1 + t % 7 : 0;
     all &= roundtrip(row);
   }
   check("2000 random rows decode back exactly", all);
