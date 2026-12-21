@@ -150,11 +150,11 @@
 
 *OpenUI *DotLevel/Heat Level of Black: PickOne
 *OrderDependency: 20 AnySetup *DotLevel
-*DefaultDotLevel: 4
+*DefaultDotLevel: 2
 *DotLevel 1/1 (strip 4-L1 of the test labels): ""
-*DotLevel 2/2: ""
+*DotLevel 2/2 (default): ""
 *DotLevel 3/3: ""
-*DotLevel 4/4 (default): ""
+*DotLevel 4/4: ""
 *DotLevel 5/5: ""
 *DotLevel 6/6: ""
 *DotLevel 7/7 (strip 4-L7): ""

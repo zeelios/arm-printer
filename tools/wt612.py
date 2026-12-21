@@ -54,7 +54,7 @@ def decode_row(codes):
 VENDOR_TABLE = bytes([90, 10, 20, 20, 20, 20, 20, 20, 90, 100, 80, 80, 80, 80, 80, 80])
 # What printed best on a TP732H (calibration label 4, 3 Dec 2026): the second value 100 at every level
 TUNED_TABLE = bytes([90, 5, 10, 20, 40, 60, 80, 100, 90] + [100] * 7)
-LEVEL = 4                           # dot level black is printed at
+LEVEL = 2                           # dot level black is printed at (4 printed blank on a TP732H, 9 Dec 2026)
 
 
 def page(rows, darkness=900, paper=0, flip=True, density=100, levels=8, table=TUNED_TABLE):

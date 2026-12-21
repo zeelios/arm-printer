@@ -224,7 +224,10 @@ class _WinLink:
                 raise OSError(f'USB error {c.get_last_error()}')
             if k.WaitForSingleObject(ov.hEvent, int(timeout * 1000)) != 0:  # timed out: cancel, then collect
                 k.CancelIoEx(self.h, c.byref(ov))
-            k.GetOverlappedResult(self.h, c.byref(ov), c.byref(got), True)
+            if not k.GetOverlappedResult(self.h, c.byref(ov), c.byref(got), True):
+                if c.get_last_error() == 995:  # ERROR_OPERATION_ABORTED: our cancel; the byte count means nothing
+                    return 0
+                raise OSError(f'USB error {c.get_last_error()}')
             return got.value
         finally:
             k.CloseHandle(ov.hEvent)
@@ -240,7 +243,8 @@ class _WinLink:
 
     def recv(self, timeout):
         buf = self.c.create_string_buffer(65536)
-        return buf.raw[:self._io(self.k.ReadFile, buf, 65536, timeout)]
+        n = self._io(self.k.ReadFile, buf, 65536, timeout)  # before buf.raw, which copies the buffer
+        return buf.raw[:n]
 
     def close(self):
         self.k.CloseHandle(self.h)
@@ -344,10 +348,43 @@ def write(p, data):
     return _linux_write(p, data)
 
 
+def _selftest_winlink():
+    """_WinLink.recv against a fake kernel32, so it runs on every system."""
+    import ctypes
+    from ctypes import wintypes
+    from types import SimpleNamespace
+    reply = b'\xa1\xa1\x06\x00\x00\x00'
+
+    def recv(ok, error):
+        def read_file(h, buf, n, got, ov):
+            ctypes.memmove(buf, reply, len(reply))
+            return True
+
+        def overlapped_result(h, ov, got, wait):
+            got._obj.value = len(reply)
+            return ok
+        link = _WinLink.__new__(_WinLink)  # no __init__: it opens a real device
+        link.c = SimpleNamespace(**{**vars(ctypes), 'get_last_error': lambda: error})  # Windows only in real ctypes
+        link.w, link.h = wintypes, None
+        link.k = SimpleNamespace(ReadFile=read_file, GetOverlappedResult=overlapped_result,
+                                 CreateEventW=lambda *a: None, WaitForSingleObject=lambda *a: 0,
+                                 CancelIoEx=lambda *a: True, CloseHandle=lambda *a: True)
+        return link.recv(1.0)
+    assert recv(True, 0) == reply, recv(True, 0)  # was all zeros: buf.raw was copied before the read
+    assert recv(False, 995) == b''                # cancelled read: ignore the byte count
+    try:
+        recv(False, 31)
+    except OSError:
+        pass
+    else:
+        raise AssertionError('a failed read must raise')
+
+
 def selftest():
     assert _ids(r'\\?\usb#vid_1a86&pid_c200&mi_01#7&1#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}') == (0x1A86, 0xC200)
     raw = b'\x00\x1aMFG:Xprinter;CMD:TSPL;\x00\x00\x00'
     assert _device_id(raw) == 'MFG:Xprinter;CMD:TSPL;', _device_id(raw)
+    _selftest_winlink()
     print('usbio selftest ok')
 
 

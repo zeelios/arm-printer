@@ -1,0 +1,29 @@
+// Icon and version details that Windows shows for arm-printer-windows-arm64.exe; built by build_win_arm64.py.
+// Copyright 2026 Zeelios. SPDX-License-Identifier: Apache-2.0
+#include <winver.h>
+
+1 ICON "../docs/brand/zeelios.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0" // US English, Unicode
+        BEGIN
+            VALUE "CompanyName", "Zeelios"
+            VALUE "FileDescription", "arm-printer (Zeelios ARM Printer Bridge)"
+            VALUE "FileVersion", "0.3.0"
+            VALUE "ProductName", "arm-printer"
+            VALUE "ProductVersion", "0.3.0"
+            VALUE "OriginalFilename", "arm-printer-windows-arm64.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

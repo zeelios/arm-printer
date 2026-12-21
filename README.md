@@ -16,7 +16,7 @@ with its own built-in driver, and arm-printer turns each page into the printer's
 | ESC/POS | almost every receipt printer | Untested: please report |
 | ZPL / EPL | Zebra and compatible label printers | Untested: please report |
 | CPCL | mobile label printers | Untested: please report |
-| CAPT | Canon LBP2900, LBP3000 (A4 lasers) | Windows on ARM. Untested: please report |
+| CAPT | Canon LBP2900, LBP3000 (A4 lasers) | LBP2900: **Tested** on Windows 11 on ARM (Snapdragon). LBP3000: experimental, untested: please report |
 
 Most printers say which language they speak; arm-printer reads that and picks it. "Untested" means the output follows
 the language's public manual (for CAPT: matches [captdriver](https://github.com/mounaiban/captdriver)'s output byte
@@ -35,7 +35,7 @@ Free, from the [latest release](https://github.com/zeelios/arm-printer/releases/
 | macOS 11+ (Apple silicon and Intel) | `arm-printer-macos-universal.pkg` | **Tested** on a TP732H (Apple silicon, macOS 27) |
 | Ubuntu / Debian, ARM64 | `arm-printer-linux-arm64.deb` | Builds and installs; not yet tested with a printer |
 | Ubuntu / Debian, x86-64 | `arm-printer-linux-amd64.deb` | Builds and installs; not yet tested with a printer |
-| Windows 11 on ARM (Snapdragon) | `arm-printer-windows-arm64.exe` | Prints from any app; installs and prints in our Windows ARM test machine, not yet on a real printer |
+| Windows 11 on ARM (Snapdragon) | `arm-printer-windows-arm64.exe` | **Tested** on a Canon LBP2900 (Snapdragon); not yet tested with a label or receipt printer |
 
 `SHA256SUMS` lists the checksum of every file.
 
@@ -86,6 +86,13 @@ git clone https://github.com/zeelios/arm-printer.git && cd arm-printer
 make && make test && sudo make install      # sudo make uninstall to remove
 ```
 
+On a Mac, the release files are built locally, without Windows or a Linux machine:
+
+```sh
+make win-arm64      # the Windows on ARM exe, in build/win-arm64/ (needs zig)
+make release        # all packages and SHA256SUMS, in dist/ (needs zig and Docker)
+```
+
 ## Why this exists
 
 We run a small online shop and print shipping labels on a TP732H. On a Windows PC it works. On an Apple silicon Mac,
@@ -108,7 +115,7 @@ Print with **paper size A7** (74 × 105 mm, the default) and **scale 100 % / Act
 
 | Option | Default | Notes |
 |--------|---------|-------|
-| Heat Level of Black | **4** | Which of 7 heat levels black dots are printed at. Each level has its own pair of values in the heat table. Try the others if print is faint or too heavy. |
+| Heat Level of Black | **2** | Which of 7 heat levels black dots are printed at. Each level has its own pair of values in the heat table. Try the others if print is faint or too heavy. |
 | Heat Table | Tuned | The 16 heat values sent with every page. *Tuned* gives every level full heat (100) and printed clearly darker in tests; *Windows driver* is the vendor's table; *None* leaves the printer's own, which prints faded. |
 | Heat Time per Row | **900** | Darkest on a TP732H. Lower (650-850) prints lighter and faster. Values above ~1000 print *paler*, so they are not offered. |
 | Density | 100 | The vendor's density setting (its Windows driver sends 69). Little visible effect on a TP732H. |
@@ -132,6 +139,8 @@ python3 tools/armprinter.py serve              # the driverless printer on 127.0
 
 * **Wrong or garbled output:** run `list`. If the language shown is wrong, reinstall with `--protocol`, and open an
   issue with the `list` output so the printer can be added to `tools/protocols.py`.
+* **Windows logs:** `C:\ProgramData\arm-printer\bridge.log` (printing) and `C:\ProgramData\arm-printer\install.log`
+  (install and uninstall). Attach them when you open an issue.
 * **TP732H: labels feed but stay blank, or nothing moves:** the printer may be stuck on data it did not understand (another
   driver, a TSPL test, an `ESC @`). Switch it off, unplug the power for 30 seconds, switch it on, print again.
 * **TP732H: faint or streaky print:** keep Heat Table on Tuned and Heat Time per Row at 900, then try the other Heat

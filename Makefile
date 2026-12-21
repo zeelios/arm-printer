@@ -8,6 +8,8 @@ CFLAGS ?= -O2 -Wall -Wextra -Werror
 CFLAGS += -Wno-deprecated-declarations
 LDLIBS += -lcups
 BUILD := build
+# the exe's own version is in tools/win_stub.rc: change both
+VERSION ?= 0.3.0
 
 ifeq ($(UNAME),Darwin)
   ARCHS      ?= -arch arm64 -arch x86_64
@@ -55,7 +57,15 @@ install: all
 uninstall:
 	rm -f $(FILTER_DIR)/rastertowt612 "$(PPD_DIR)/$(PPD_NAME)"
 
+# the Windows on ARM exe, built here with zig: no Windows needed
+win-arm64:
+	python3 tools/build_win_arm64.py
+
+# every release file, into dist/: needs a Mac with zig and Docker
+release:
+	sh tools/build_release.sh "$(VERSION)"
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test install uninstall clean
+.PHONY: all test install uninstall win-arm64 release clean

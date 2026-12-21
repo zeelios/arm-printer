@@ -27,6 +27,15 @@ LOG = os.path.join(os.environ.get('ProgramData', r'C:\ProgramData'), 'arm-printe
 INSTALL_LOG = os.path.join(os.path.dirname(LOG), 'install.log')
 
 
+def self_exe():
+    """The program the user started: the outer exe of win_stub.c, or PyInstaller's."""
+    return os.environ.get('ARM_PRINTER_EXE') or sys.executable
+
+
+def is_packaged():
+    return bool(getattr(sys, 'frozen', False) or os.environ.get('ARM_PRINTER_EXE'))
+
+
 def usb_id(text):
     vid, pid = text.split(':')
     return int(vid, 16), int(pid, 16)
@@ -48,7 +57,7 @@ def is_admin():
 def elevate(args):
     """Runs this exe again as administrator (the Windows UAC prompt) and waits for it."""
     import ctypes
-    r = ctypes.windll.shell32.ShellExecuteW(None, 'runas', sys.executable, subprocess.list2cmdline(args), None, 1)
+    r = ctypes.windll.shell32.ShellExecuteW(None, 'runas', self_exe(), subprocess.list2cmdline(args), None, 1)
     if r <= 32:
         sys.exit('Installing needs administrator rights.')
 
@@ -71,7 +80,7 @@ class Tee:
 
 def install(a):
     """Runs setup() with its output also in install.log, and keeps the window open if it would close at the end."""
-    if not getattr(sys, 'frozen', False):
+    if not is_packaged():
         sys.exit('install works from arm-printer.exe (the release download)')
     pause = a.pause or len(sys.argv) == 1  # the administrator window, or double-clicked
     try:
@@ -108,7 +117,7 @@ def setup(a):
         list_printers()
     except Exception as e:  # only information: the bridge looks again for every job
         print(f'Could not list them: {e}')
-    shutil.copy2(sys.executable, exe)
+    shutil.copy2(self_exe(), exe)
     args = ' '.join(['serve'] + [e.replace(' ', ' "', 1) + '"' for e in extra])
     print('Starting the bridge in the background (it also starts with Windows)...')
     # a scheduled task, not a service: runs as SYSTEM at startup, restarted if it stops, no time limit
@@ -143,6 +152,12 @@ exit 0""")  # nothing to remove is not a failure: Get-Process sets exit code 1 e
     time.sleep(1)
     if not quiet:
         shutil.rmtree(HOME, ignore_errors=True)
+        rt = os.path.dirname(sys.executable)
+        if rt.startswith(os.path.join(HOME, 'rt-')):  # win_stub.c: this Python runs from HOME, so finish once it exits
+            subprocess.Popen(['powershell.exe', '-NoProfile', '-Command', f"""
+Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath '{rt}' -Recurse -Force
+[IO.Directory]::Delete('{HOME}')"""], creationflags=subprocess.CREATE_NO_WINDOW)
         print('Removed the arm-printer printer and background task.')
 
 
@@ -186,7 +201,7 @@ def main():
     ap.add_argument('--log', help='for serve: append messages to this file')
     ap.add_argument('--pause', action='store_true', help=argparse.SUPPRESS)  # set by install for its own window
     a = ap.parse_args()
-    if a.command is None and sys.platform == 'win32' and getattr(sys, 'frozen', False):
+    if a.command is None and sys.platform == 'win32' and is_packaged():
         a.command = 'install'  # double-clicked
     if a.command == 'install':
         return install(a)

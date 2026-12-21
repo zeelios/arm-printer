@@ -1,11 +1,9 @@
-# Builds and smoke-tests the packages on every push; a v* tag also publishes them as a GitHub release.
+# Builds and smoke-tests the packages when started by hand; started on a v* tag, it also publishes them as a GitHub release.
 name: release
 
+# Manual only: releases are built locally with `make release`, to avoid runner charges.
 on:
-  push:
-    branches: ['**']
-    tags: ['v*']
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

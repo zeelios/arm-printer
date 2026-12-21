@@ -42,7 +42,7 @@ GPIO_INIT_3010 = bytes([0x13]) + bytes(15)  # what captdriver's LBP2900 job star
 GPIO_INIT_2900 = bytes(12)                  # what its cancel sends
 
 # status bits: (word, bit)
-BUSY, UNINIT1, UNINIT2, BUFFERFULL, NOPAPER1, XSTATUS_CHNG = (0, 7), (0, 5), (0, 4), (0, 2), (0, 1), (0, 8)
+BUSY, UNINIT1, UNINIT2, BUFFERFULL, NOPAPER1 = (0, 7), (0, 5), (0, 4), (0, 2), (0, 1)
 NOPAPER2, PROCESSING1, PRINTING = (1, 14), (1, 7), (1, 2)
 
 
@@ -211,16 +211,34 @@ class Job:
             if len(self.buf) >= 6:
                 got = struct.unpack('<H', self.buf[:2])[0]
                 if got != op:
-                    raise CaptError(f'bad reply from printer: expected {op:04X}, got {self.buf[:6].hex()}')
+                    bad, self.buf = self.buf, b''  # so cancel() does not read these bytes as its own reply
+                    raise CaptError(f'bad reply from printer: expected {op:04X}, got {len(bad)} bytes: {bad[:64].hex()}')
                 sizes = {struct.unpack('<H', self.buf[2:4])[0], _bcd(self.buf[2], self.buf[3])} - {None}
                 if len(self.buf) in sizes:
                     reply, self.buf = self.buf[4:], b''
                     return reply
                 if len(self.buf) > max(sizes):
-                    raise CaptError(f'bad reply length from printer: {self.buf[:8].hex()}')
+                    bad, self.buf = self.buf, b''
+                    raise CaptError(f'bad reply length from printer: got {len(bad)} bytes: {bad[:64].hex()}')
             if time.monotonic() > end:
+                self.buf = b''
                 raise CaptError('no reply from printer')
-            self.buf += self.link.recv(1.0)
+            chunk = self.link.recv(max(0.1, end - time.monotonic()))  # one long read: a cancelled one can lose the reply
+            if chunk:
+                self.buf += chunk
+            else:
+                self.sleep(0.001)
+
+    def drain(self, limit=16):
+        """Throws away replies an earlier failed job left unread, so they are not taken for the next reply."""
+        self.buf, total = b'', 0
+        for _ in range(limit):
+            chunk = self.link.recv(0.15)
+            if not chunk:
+                break
+            total += len(chunk)
+        if total > 0:
+            log(f'CAPT: drained {total} stale byte(s) from USB')
 
     # -- status
     def _decode(self, s):
@@ -238,24 +256,21 @@ class Job:
         return bool(self.st[f[0]] & (1 << f[1]))
 
     def status(self):
-        """captdriver's capt_get_xstatus: the short status, and the long one when the printer says it changed."""
-        self._decode(self.ask(CHKSTATUS))
-        if self.flag(XSTATUS_CHNG):
-            self._decode(self.ask(CHKXSTATUS))
+        """Always the long status, as Canon's driver does: some LBP2900s never flag in the short one that it changed."""
+        self._decode(self.ask(CHKXSTATUS))
 
-    def wait_until(self, ok, what, poll=None):
+    def wait_until(self, ok, what):
         end = time.monotonic() + WAIT
         while True:
-            (poll or self.status)()
+            self.status()
             if ok():
                 return
             if time.monotonic() > end:
                 raise CaptError(f'printer still not {what} after {WAIT} s')
-            self.sleep(1)
+            self.sleep(0.1)
 
     def wait_ready(self):
-        """captdriver's capt_wait_ready: short status only, until not busy."""
-        self.wait_until(lambda: not self.flag(BUSY), 'ready', lambda: self._decode(self.ask(CHKSTATUS)))
+        self.wait_until(lambda: not self.flag(BUSY), 'ready')
 
     def job_setup(self, fg, page):
         t = self.clock()
@@ -267,7 +282,14 @@ class Job:
     # -- job
     def begin(self):
         log(f'CAPT: connecting to {self.model} (IDENT)')
-        self.ask(IDENT)
+        self.drain()
+        try:
+            ident_reply = self.ask(IDENT)
+        except CaptError as e:
+            log(f'CAPT: IDENT failed: {e}; trying once more')
+            self.drain()
+            ident_reply = self.ask(IDENT)
+        log(f'CAPT: IDENT reply ({len(ident_reply)} bytes): {ident_reply[:32].hex()}')
         self.sleep(1)
         self.st, self.pages = [0] * 7, dict.fromkeys(self.pages, 0)
         self.status()
@@ -310,7 +332,7 @@ class Job:
         self.send(PRINT_DATA_END)
         end = time.monotonic() + WAIT
         while True:
-            self.sleep(1)
+            self.sleep(0.1)
             self.status()
             if self.pages['received'] == self.pages['decoding']:
                 break
@@ -334,7 +356,7 @@ class Job:
                 if self.flag(PRINTING) or self.flag(PROCESSING1):
                     continue  # still printing the page: ask again straight away (as captdriver does)
                 raise CaptError('out of paper: load paper and print again')
-            self.sleep(1)
+            self.sleep(0.1)
 
     def end(self):
         self.wait_until(lambda: self.pages['completed'] == self.pages['decoding'], 'finished')
@@ -343,6 +365,7 @@ class Job:
         log(f'CAPT: job {self.job} finished')
 
     def cancel(self):
+        self.drain()
         self.status()
         self.ask(GPIO, GPIO_INIT_2900)
         self.job_setup(4, self.pages['completed'])
@@ -395,7 +418,7 @@ class FakePrinter:
                 self.fired = self.pages
             if op in (PRINT_DATA, PRINT_DATA_END, SET_PARMS):
                 continue  # these get no reply
-            if op == CHKSTATUS:
+            if op in (CHKSTATUS, CHKXSTATUS):
                 body = self.status_reply()
             elif op == JOB_BEGIN:
                 body = b'\0\0\x07\x00\0\0\0\0'  # job 7
@@ -439,9 +462,18 @@ def selftest():
         op, n = struct.unpack('<HH', s[i:i + 4])
         ops.append(op)
         i += 4 if op == SET_PARMS else n
-    assert ops[:3] == [IDENT, CHKSTATUS, START_0] and ops[-1] == JOB_END, [hex(o) for o in ops[:5]]
+    assert ops[:3] == [IDENT, CHKXSTATUS, START_0] and ops[-1] == JOB_END, [hex(o) for o in ops[:5]]
     assert ops.index(SET_PARMS) < ops.index(PRINT_DATA) < ops.index(PRINT_DATA_END) < ops.index(FIRE)
     assert GPIO in ops and LBP3000_SETUP_0 not in ops  # LBP2900B took the LBP2900 sequence
+    assert CHKSTATUS not in ops
+    # 50 bytes left over from a failed job: drained before the first IDENT, so it is sent once and the job prints
+    stale = FakePrinter()
+    stale.replies += b'\x31\x2a' + bytes(48)
+    print_pages(stale, [page], sleep=lambda s: None)
+    assert stale.sent.count(frame(IDENT)) == 1 and stale.fired == 1 and not stale.replies
+    j = Job(fake)
+    j.status()
+    assert set(j.pages.values()) == {1}, j.pages  # every page counter comes with the long status
     try:
         print_pages(FakePrinter(), [page], 'LBP6000')
         raise AssertionError('an unsupported model must be refused')

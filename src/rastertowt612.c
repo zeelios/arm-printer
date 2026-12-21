@@ -13,8 +13,9 @@
  *   @S~~ d                 density 0-100 in the vendor's terms; no visible effect seen on the TP732H, sent at 100
  *   @SGS 08 CR LF          highest dot level the rows may use
  *   @STP 16 bytes CR LF    heat table: 8 + 8 values, one pair per dot level. Without it black came out faded; the
- *                          table and level sent by default are the ones that printed best on the calibration
- *                          labels of 3 Dec 2026 (tools/wt612.py --calibrate, label 4)
+ *                          table sent by default printed best on the calibration labels of 3 Dec 2026
+ *                          (tools/wt612.py --calibrate, label 4); black is printed at level 2, which came out sharp
+ *                          and deep black on shipping labels (level 4, picked first, printed blank, 9 Dec 2026)
  *   @SPP t                 paper type: 0 gap label, 1 black mark, 2 continuous (no CR LF)
  *   @< FF FF CR LF rL rH   page start, rows (little-endian)
  *   #< ... #>              one row of the head width, run-length coded:
@@ -75,25 +76,55 @@ size_t wt612_encode_row(const unsigned char *black, unsigned char *out) {
   return n;
 }
 
+/* Whether pixel x of a raster line is black (thresholded; K: higher value = more ink). */
+static int pixel_black(const cups_page_header2_t *h, const unsigned char *in, unsigned x) {
+  int k = h->cupsColorSpace == CUPS_CSPACE_K;
+  if (h->cupsBitsPerPixel == 1) {
+    int v = (in[x >> 3] >> (7 - (x & 7))) & 1;
+    return k ? v : !v;
+  }
+  unsigned char v = in[x * (h->cupsBitsPerPixel / 8)];
+  if (k) v = 255 - v;
+  return v < WHITE_THRESHOLD;
+}
+
 /* One raster line into head dots: centred, thresholded, black at dot level `level`; dots past the page are white. */
 static void line_to_dots(const cups_page_header2_t *h, const unsigned char *in, unsigned char *black, int flip,
                          int level) {
-  int k = h->cupsColorSpace == CUPS_CSPACE_K; /* K: higher value = more ink */
   int left = ((int)HEAD_DOTS - (int)h->cupsWidth) / 2;
   memset(black, 0, HEAD_DOTS);
   for (unsigned x = 0; x < h->cupsWidth; x++) {
-    int hx = left + (int)x, b;
+    int hx = left + (int)x;
     if (hx < 0 || hx >= HEAD_DOTS) continue;
-    if (h->cupsBitsPerPixel == 1) {
-      int v = (in[x >> 3] >> (7 - (x & 7))) & 1;
-      b = k ? v : !v;
-    } else {
-      unsigned char v = in[x * (h->cupsBitsPerPixel / 8)];
-      if (k) v = 255 - v;
-      b = v < WHITE_THRESHOLD;
-    }
-    black[flip ? HEAD_DOTS - 1 - hx : hx] = (unsigned char)(b ? level : 0);
+    black[flip ? HEAD_DOTS - 1 - hx : hx] = (unsigned char)(pixel_black(h, in, x) ? level : 0);
   }
+}
+
+/*
+ * FitLabel: crop a W x H ink map (1 = black) to the box around its ink and scale that box, keeping its shape, to fill
+ * a w x lh label, centred; `out` gets 8-bit gray, 0 black and 255 white. Phones print the A7 label small in the middle
+ * of a 4x6 page (Android lists no A7 and adds margins), so the white around it is dropped here.
+ */
+void wt612_fit_ink(const unsigned char *ink, unsigned W, unsigned H, unsigned char *out, unsigned w, unsigned lh) {
+  unsigned x0 = W, y0 = H, x1 = 0, y1 = 0;
+  memset(out, 255, (size_t)w * lh);
+  for (unsigned y = 0; y < H; y++)
+    for (unsigned x = 0; x < W; x++)
+      if (ink[(size_t)y * W + x]) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+  if (x0 > x1) return; /* blank page */
+  unsigned bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  double s = (double)w / bw < (double)lh / bh ? (double)w / bw : (double)lh / bh;
+  unsigned ow = (unsigned)(bw * s), oh = (unsigned)(bh * s), ox = (w - ow) / 2, oy = (lh - oh) / 2;
+  for (unsigned y = 0; y < oh; y++)
+    for (unsigned x = 0; x < ow; x++) {
+      unsigned sx = x0 + (unsigned)(x / s), sy = y0 + (unsigned)(y / s);
+      if (sx <= x1 && sy <= y1 && ink[(size_t)sy * W + sx]) out[(size_t)(oy + y) * w + ox + x] = 0;
+    }
 }
 
 #ifndef WT612_NO_MAIN
@@ -131,13 +162,14 @@ int main(int argc, char *argv[]) {
   }
   int speed = choice_int(ppd, "HeatTime", 900);
   int density = choice_int(ppd, "Density", 100);
-  int level = choice_int(ppd, "DotLevel", 4);
+  int level = choice_int(ppd, "DotLevel", 2);
   int table = choice_int(ppd, "HeatTable", 1);
   if (level < 1) level = 1;
   if (level >= DOT_LEVELS) level = DOT_LEVELS - 1;
   if (table < 0 || table > (int)(sizeof heat_tables / sizeof *heat_tables)) table = 1;
   int paper = choice_int(ppd, "PaperType", 0);
   int flip = choice_int(ppd, "Flip180", 1);
+  int fit = choice_int(ppd, "FitLabel", 0); /* phone queue: crop the white away and fill one A7 label */
   if (density < 0) density = 0;
   if (density > 100) density = 100;
 
@@ -147,6 +179,27 @@ int main(int argc, char *argv[]) {
     if (h.cupsBitsPerPixel != 1 && h.cupsBitsPerPixel % 8) {
       fprintf(stderr, "ERROR: Unsupported cupsBitsPerPixel %u\n", h.cupsBitsPerPixel);
       break;
+    }
+    unsigned char *fitted = NULL;
+    if (fit) {
+      /* A7, 74 x 105 mm, at the page's resolution */
+      unsigned w = (unsigned)(74 * h.HWResolution[0] / 25.4), lh = (unsigned)(105 * h.HWResolution[1] / 25.4);
+      unsigned char *row = malloc(h.cupsBytesPerLine), *ink = malloc((size_t)h.cupsWidth * h.cupsHeight);
+      fitted = malloc((size_t)w * lh);
+      if (!row || !ink || !fitted) { fputs("ERROR: Out of memory\n", stderr); return 1; }
+      for (unsigned y = 0; y < h.cupsHeight; y++) {
+        if (cupsRasterReadPixels(ras, row, h.cupsBytesPerLine) < 1)
+          memset(row, h.cupsColorSpace == CUPS_CSPACE_K ? 0 : 0xFF, h.cupsBytesPerLine);
+        for (unsigned x = 0; x < h.cupsWidth; x++) ink[(size_t)y * h.cupsWidth + x] = (unsigned char)pixel_black(&h, row, x);
+      }
+      wt612_fit_ink(ink, h.cupsWidth, h.cupsHeight, fitted, w, lh);
+      free(row);
+      free(ink);
+      h.cupsWidth = w;
+      h.cupsHeight = lh;
+      h.cupsBitsPerPixel = h.cupsBitsPerColor = 8;
+      h.cupsBytesPerLine = w;
+      h.cupsColorSpace = CUPS_CSPACE_W;
     }
     if (h.cupsHeight > 0xFFFF) {
       fputs("ERROR: Page too tall for the printer\n", stderr);
@@ -172,7 +225,8 @@ int main(int argc, char *argv[]) {
     size_t *start = malloc(((size_t)h.cupsHeight + 1) * sizeof *start);
     if (!page_codes || !start) { fputs("ERROR: Out of memory\n", stderr); return 1; }
     for (unsigned y = 0; y < h.cupsHeight && !canceled; y++) {
-      if (cupsRasterReadPixels(ras, line, h.cupsBytesPerLine) < 1)
+      if (fitted) memcpy(line, fitted + (size_t)y * h.cupsBytesPerLine, h.cupsBytesPerLine);
+      else if (cupsRasterReadPixels(ras, line, h.cupsBytesPerLine) < 1)
         memset(line, h.cupsColorSpace == CUPS_CSPACE_K ? 0 : 0xFF, h.cupsBytesPerLine);
       line_to_dots(&h, line, black, flip, level);
       start[y] = used;
@@ -187,6 +241,7 @@ int main(int argc, char *argv[]) {
     }
     free(page_codes);
     free(start);
+    free(fitted);
     fputs("@>\r\n", stdout);
     fflush(stdout);
     free(line);
