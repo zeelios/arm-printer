@@ -74,19 +74,20 @@ jobs:
         with: { python-version: '3.12', architecture: arm64 }
       - run: pip install pyinstaller pillow
       - run: pyinstaller --onefile --name arm-printer --paths tools --distpath build tools/armprinter.py
+      - run: Move-Item build\arm-printer.exe build\arm-printer-windows-arm64.exe  # test the exact release file name
       - name: Check the exe
         shell: pwsh
         run: |
-          build\arm-printer.exe selftest
-          build\arm-printer.exe list
+          build\arm-printer-windows-arm64.exe selftest
+          build\arm-printer-windows-arm64.exe list
           # no printer on the runner: this exercises the Windows USB lookup and must end in "No printer"
-          $out = build\arm-printer.exe print README.md --protocol wt612 2>&1 | Out-String; $out
+          $out = build\arm-printer-windows-arm64.exe print README.md --protocol wt612 2>&1 | Out-String; $out
           if ($out -notmatch 'No printer at all on USB') { throw "USB lookup failed" }
           $global:LASTEXITCODE = 0  # that exit 1 was expected
       - name: Install it as a user would, then print from Windows through its built-in driver
         shell: pwsh
         run: |
-          build\arm-printer.exe install --protocol tspl --spool C:\spool
+          build\arm-printer-windows-arm64.exe install --protocol tspl --spool C:\spool
           Get-ScheduledTask arm-printer | Format-List TaskName, State
           $limit = (Get-ScheduledTask arm-printer).Settings.ExecutionTimeLimit
           if ($limit -ne 'PT0S') { throw "Windows would stop the bridge after $limit" }
@@ -100,13 +101,13 @@ jobs:
           # a web page's plain POST to the bridge must be refused
           $code = try { (Invoke-WebRequest -Method Post -Uri http://127.0.0.1:8631/ipp/print -Body 'x' -ContentType 'text/plain').StatusCode } catch { [int]$_.Exception.Response.StatusCode }
           if ($code -ne 403) { throw "bridge took a text/plain POST ($code)" }
-          build\arm-printer.exe uninstall
+          build\arm-printer-windows-arm64.exe uninstall
           if (Get-Printer arm-printer -ErrorAction SilentlyContinue) { throw "uninstall left the printer" }
           if (Get-ScheduledTask arm-printer -ErrorAction SilentlyContinue) { throw "uninstall left the task" }
       - name: Canon CAPT - Windows must send A4 at 600 dpi, and the job must come out as a CAPT conversation
         shell: pwsh
         run: |
-          build\arm-printer.exe install --protocol capt --spool C:\spool-capt
+          build\arm-printer-windows-arm64.exe install --protocol capt --spool C:\spool-capt
           powershell.exe -NoProfile -Command "'Hello Canon LBP2900 from Windows on ARM' | Out-Printer -Name arm-printer"
           for ($i = 0; $i -lt 120 -and -not (Test-Path C:\spool-capt\*.bin); $i++) { Start-Sleep 1 }
           Get-ChildItem C:\spool-capt
@@ -119,8 +120,7 @@ jobs:
           if ($dpi -ne 600 -or $w -lt 4800 -or $w -gt 5100) { throw "not A4 at 600 dpi" }
           $bin = [IO.File]::ReadAllBytes('C:\spool-capt\job1.bin')
           if ($bin[0] -ne 0xA1 -or $bin[1] -ne 0xA1) { throw "CAPT job does not start with IDENT" }
-          build\arm-printer.exe uninstall
-          Move-Item build\arm-printer.exe build\arm-printer-windows-arm64.exe
+          build\arm-printer-windows-arm64.exe uninstall
       - uses: actions/upload-artifact@v4
         if: failure()  # debugging only: never part of a release
         with: { name: windows-spool, path: "C:/spool/*\nC:/spool-capt/*", if-no-files-found: ignore }

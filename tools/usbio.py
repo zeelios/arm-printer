@@ -14,6 +14,11 @@ import sys
 import time
 
 
+def log(*a):
+    """To stderr, which is bridge.log when the bridge runs in the background."""
+    print(time.strftime('%H:%M:%S'), *a, file=sys.stderr, flush=True)
+
+
 def _ids(text):
     m = re.search(r'vid_([0-9a-f]{4})&pid_([0-9a-f]{4})', text.lower())
     return (int(m.group(1), 16), int(m.group(2), 16)) if m else (None, None)
@@ -74,9 +79,11 @@ def _win_list():
             out, got = ctypes.create_string_buffer(1024), w.DWORD()
             if k32.DeviceIoControl(h, 0x220034, None, 0, out, 1024, ctypes.byref(got), None):  # IOCTL_USBPRINT_GET_1284_ID
                 did = _device_id(out.raw[:got.value])
+            else:
+                log(f'USB printer {path}: could not read its device ID: {ctypes.WinError(ctypes.get_last_error())}')
             k32.CloseHandle(h)
-        except OSError:
-            pass
+        except OSError as e:
+            log(f'USB printer {path}: {e}')
         found.append({'vid': vid, 'pid': pid, 'device_id': did, 'path': path})
     setupapi.SetupDiDestroyDeviceInfoList(devs)
     return found

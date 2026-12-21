@@ -19,10 +19,12 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 
 TASK, QUEUE = 'arm-printer', 'arm-printer'
 HOME = os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'arm-printer')
 LOG = os.path.join(os.environ.get('ProgramData', r'C:\ProgramData'), 'arm-printer', 'bridge.log')
+INSTALL_LOG = os.path.join(os.path.dirname(LOG), 'install.log')
 
 
 def usb_id(text):
@@ -51,17 +53,61 @@ def elevate(args):
         sys.exit('Installing needs administrator rights.')
 
 
+class Tee:
+    """Writes to the console and to install.log."""
+
+    def __init__(self, *files):
+        self.files = files
+
+    def write(self, text):
+        for f in self.files:
+            f.write(text)
+            f.flush()
+        return len(text)
+
+    def flush(self):
+        pass  # write already did
+
+
 def install(a):
+    """Runs setup() with its output also in install.log, and keeps the window open if it would close at the end."""
     if not getattr(sys, 'frozen', False):
         sys.exit('install works from arm-printer.exe (the release download)')
-    if not is_admin():
-        return elevate(sys.argv[1:] or ['install'])
+    pause = a.pause or len(sys.argv) == 1  # the administrator window, or double-clicked
+    try:
+        if not is_admin():
+            elevate([*(sys.argv[1:] or ['install']), '--pause'])
+            pause = False  # the administrator window shows the messages and waits
+            return
+        os.makedirs(os.path.dirname(INSTALL_LOG), exist_ok=True)
+        f = open(INSTALL_LOG, 'a', encoding='utf-8')
+        sys.stdout, sys.stderr = Tee(sys.stdout, f), Tee(sys.stderr, f)
+        setup(a)
+    except BaseException as e:
+        print(e if isinstance(e, SystemExit) else traceback.format_exc(), file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if pause:
+            try:
+                input('Press Enter to close this window.')
+            except EOFError:
+                pass
+
+
+def setup(a):
+    print(time.strftime('%Y-%m-%d %H:%M:%S'), 'Installing arm-printer')
+    print(f'Log files:\n    bridge:  {LOG}\n    install: {INSTALL_LOG}')
     usb = f'{a.usb[0]:04x}:{a.usb[1]:04x}' if a.usb else None
     extra = [f'--{k} {v}' for k, v in (('protocol', a.protocol), ('usb', usb), ('dots', a.dots), ('spool', a.spool),
                                         ('log', LOG)) if v]
     os.makedirs(HOME, exist_ok=True)
     exe = os.path.join(HOME, 'arm-printer.exe')
     uninstall(quiet=True)
+    print('USB printers attached now:')
+    try:
+        list_printers()
+    except Exception as e:  # only information: the bridge looks again for every job
+        print(f'Could not list them: {e}')
     shutil.copy2(sys.executable, exe)
     args = ' '.join(['serve'] + [e.replace(' ', ' "', 1) + '"' for e in extra])
     print('Starting the bridge in the background (it also starts with Windows)...')
@@ -85,8 +131,6 @@ Start-ScheduledTask -TaskName '{TASK}'""")
     powershell(f"Add-Printer -Name '{QUEUE}' -IppURL 'http://127.0.0.1:8631/ipp/print'")
     print('Done. Print from any app to "arm-printer". Paper size: pick your label size, scale 100 %.')
     print(f'If a job does not print, the reason is in {LOG}')
-    if not sys.stdin or not sys.stdin.isatty():
-        time.sleep(8)  # double-clicked: leave the message on screen for a moment
 
 
 def uninstall(quiet=False):
@@ -94,7 +138,8 @@ def uninstall(quiet=False):
 Remove-Printer -Name '{QUEUE}' -ErrorAction SilentlyContinue
 Stop-ScheduledTask -TaskName '{TASK}' -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName '{TASK}' -Confirm:$false -ErrorAction SilentlyContinue
-Get-Process arm-printer -ErrorAction SilentlyContinue | Where-Object Path -like '{HOME}*' | Stop-Process -Force""")
+Get-Process arm-printer -ErrorAction SilentlyContinue | Where-Object Path -like '{HOME}*' | Stop-Process -Force
+exit 0""")  # nothing to remove is not a failure: Get-Process sets exit code 1 even when silenced
     time.sleep(1)
     if not quiet:
         shutil.rmtree(HOME, ignore_errors=True)
@@ -139,6 +184,7 @@ def main():
     ap.add_argument('--width-mm', type=int, default=74, help='for print: label width (default 74)')
     ap.add_argument('--spool', help='for serve: save jobs to this folder instead of printing (testing)')
     ap.add_argument('--log', help='for serve: append messages to this file')
+    ap.add_argument('--pause', action='store_true', help=argparse.SUPPRESS)  # set by install for its own window
     a = ap.parse_args()
     if a.command is None and sys.platform == 'win32' and getattr(sys, 'frozen', False):
         a.command = 'install'  # double-clicked

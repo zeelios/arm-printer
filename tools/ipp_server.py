@@ -11,6 +11,7 @@ import socketserver
 import struct
 import threading
 import time
+import traceback
 
 PORT = 8631
 URI = f'ipp://127.0.0.1:{PORT}/ipp/print'
@@ -199,6 +200,14 @@ class Jobs:
 
 # ---- PWG raster -> WT612 --------------------------------------------------------------------------------------------
 
+def raster_info(doc):
+    """Size and resolution of the first page, for the log (readable even when the job is then refused)."""
+    if doc[:4] != b'RaS2' or len(doc) < 1800:
+        return f'not PWG raster: {len(doc)} bytes, starts {doc[:4]!r}'
+    (w, h), (xdpi, ydpi) = struct.unpack('>II', doc[376:384]), struct.unpack('>II', doc[280:288])
+    return f'{w} x {h} dots at {xdpi} x {ydpi} dpi'
+
+
 def pwg_pages(data, max_size=LABEL['max']):
     """Yields (width, height, rows) per page of an 8-bit gray PWG raster stream; rows are bytes, 0 = black."""
     if data[:4] != b'RaS2':
@@ -312,7 +321,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         if self.prof is None and not self.spool and not self.print_lock.locked():
             try:
                 self.prof = OFFICE if self.target()[1] == 'capt' else LABEL
-            except (LookupError, OSError, SystemExit):
+            except (Exception, SystemExit):
                 return LABEL  # no printer yet: ask again next time
         return self.prof or LABEL
 
@@ -365,8 +374,10 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         job = self.jobs.jobs[jid]
         job.update(state=5, reason='job-printing')
         try:
+            log(f'job {jid}: {raster_info(doc)}')
             with self.print_lock:
                 printer, proto = self.target()
+                log(f'job {jid}: to {describe(printer) if printer else "the spool folder"}, as {proto}')
                 if proto == 'capt':
                     data, pages, sent = capt_job(printer, doc, self.spool)
                 else:
@@ -381,7 +392,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             log(f'job {jid}: {len(pages)} page(s), {sent} bytes of {proto}')
         except BaseException as e:  # SystemExit from the USB code included: keep serving
             job.update(state=8, reason='aborted-by-system')
-            log(f'job {jid} failed: {e}')
+            log(f'job {jid} failed: {e}\n{traceback.format_exc()}')
 
 
 def capt_job(printer, doc, spool=None):
@@ -393,9 +404,8 @@ def capt_job(printer, doc, spool=None):
         link = capt.FakePrinter()
         capt.print_pages(link, pages, 'LBP2900')
         return bytes(link.sent), pages, len(link.sent)
-    import usbio
-    fields = dict(f.split(':', 1) for f in printer['device_id'].split(';') if ':' in f)
-    model = (fields.get('MDL') or fields.get('MODEL') or 'LBP2900').strip()
+    import protocols, usbio
+    model = protocols.model_name(printer['vid'], printer['pid'], printer['device_id']) or 'LBP2900'
     with usbio.open_link(printer) as link:
         return b'', pages, capt.print_pages(link, pages, model)
 
@@ -412,9 +422,31 @@ def save_spool(d, jid, doc, data, pages):
         pass
 
 
+def describe(p):
+    import protocols
+    ids = p['vid'], p['pid'], p['device_id']
+    proto, why = protocols.detect(*ids)
+    return (f'{p["vid"] or 0:04x}:{p["pid"] or 0:04x} {protocols.model_name(*ids) or "(no model name)"}, '
+            f'protocol {proto or "unknown"} [{why}]')
+
+
+def log_printers(srv):
+    """What is attached and what Windows is told the printer is, for bridge.log."""
+    import usbio
+    try:
+        found = usbio.printers()
+        log(f'USB printers attached: {len(found)}')
+        for p in found:
+            log(f'  {describe(p)}')
+    except (Exception, SystemExit) as e:  # only information: keep serving
+        log(f'could not list the USB printers: {e}')
+    log('advertising', 'Canon CAPT: A4 at 600 dpi' if srv.profile() is OFFICE else f'label printer: {DPI} dpi')
+
+
 def serve(spool=None, protocol=None, usb_id=None, dots=ESCPOS_DOTS):
     srv = Server(spool, protocol, usb_id, dots)
     log(f'{MODEL}: listening on {URI}' + (f', spooling to {spool}' if spool else ''))
+    log_printers(srv)
     srv.serve_forever()
 
 
@@ -422,6 +454,7 @@ def selftest():
     """PWG decode on a hand-built 2-page stream, and IPP request parsing."""
     def page(w, h, lines):
         hdr = bytearray(1796)
+        hdr[276:284] = struct.pack('>II', DPI, DPI)
         hdr[372:380] = struct.pack('>II', w, h)
         hdr[384:396] = struct.pack('>III', 8, 8, w)  # bits per color, per pixel, bytes per line
         return bytes(hdr) + lines
@@ -431,6 +464,8 @@ def selftest():
     pages = list(pwg_pages(b'RaS2' + page(4, 3, p1) + page(2, 1, p2)))
     assert pages[0] == (4, 3, [b'\x00\xff\xff\xff'] * 2 + [b'\x01\x02\x03\x04']), pages[0]
     assert pages[1] == (2, 1, [b'\xff\xff']), pages[1]
+    assert raster_info(b'RaS2' + page(4, 3, p1)) == '4 x 3 dots at 203 x 203 dpi'
+    assert raster_info(b'%PDF').startswith('not PWG raster')
     try:
         list(pwg_pages(b'RaS2' + page(100000, 100000, b'')))
         raise AssertionError('a huge page must be refused')

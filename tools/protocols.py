@@ -7,6 +7,8 @@ checked by golden-byte tests only, so they are marked untested until someone rep
 
 Copyright 2026 Zeelios. SPDX-License-Identifier: Apache-2.0
 """
+import re
+
 DOTS_PER_MM = 8  # 203 dpi
 
 # Printers that do not say what they speak, or say it wrongly, by USB vendor:product
@@ -20,6 +22,7 @@ CMD_WORDS = [('WT612', 'wt612'), ('TSPL', 'tspl'), ('TSPL2', 'tspl'), ('ZPL', 'z
              ('ESCPOS', 'escpos')]
 TESTED = {'wt612'}
 CAPT_MODELS = ('LBP2900', 'LBP3000')  # capt.py (GPL-3.0); its job is a conversation, so it is not in ENCODERS
+CAPT_USB = {(0x04A9, 0x2676): 'LBP2900', (0x04A9, 0x266A): 'LBP3000'}  # for when the device ID is empty or unreadable
 
 
 def pack(row, black_bit=1):
@@ -80,13 +83,33 @@ ENCODERS = {'wt612': wt612, 'tspl': tspl, 'escpos': escpos, 'zpl': zpl, 'epl': e
 LANGUAGES = sorted([*ENCODERS, 'capt'])
 
 
+def capt_model(name):
+    """The CAPT_MODELS name for its regional variants (LBP2900B, LBP2900+, LBP2900i, LBP3000...), else name as it is."""
+    m = re.fullmatch(r'(LBP2900)[B+i]?|(LBP3000).*', name.strip(), re.I)
+    return (m[1] or m[2]).upper() if m else name.strip()
+
+
+def _id_fields(device_id):
+    """(model, command set) from an IEEE 1284 device ID, '' for what it does not say."""
+    fields = dict(f.split(':', 1) for f in device_id.split(';') if ':' in f)
+    return ((fields.get('MDL') or fields.get('MODEL') or '').strip(),
+            (fields.get('CMD') or fields.get('COMMAND SET') or '').strip().upper())
+
+
+def model_name(vid=None, pid=None, device_id=''):
+    """The model a printer says it is, by USB ID for Canon CAPT printers that do not say, or ''."""
+    model, cmd = _id_fields(device_id)
+    model = capt_model(model)
+    if model not in CAPT_MODELS and not (model and cmd):
+        model = CAPT_USB.get((vid, pid), model)
+    return model
+
+
 def detect(vid=None, pid=None, device_id=''):
     """Returns (protocol, how it was decided) or (None, reason)."""
     if (vid, pid) in MODELS:
         return MODELS[(vid, pid)]['protocol'], 'known model'
-    fields = dict(f.split(':', 1) for f in device_id.split(';') if ':' in f)
-    model = (fields.get('MDL') or fields.get('MODEL') or '').strip()
-    cmd = (fields.get('CMD') or fields.get('COMMAND SET') or '').upper()
+    model, cmd = model_name(vid, pid, device_id), _id_fields(device_id)[1]
     if model in CAPT_MODELS:  # Canon CAPT lasers: the model decides the job sequence
         return 'capt', f'Canon {model} (CAPT)'
     if 'CAPT' in {w.strip() for w in cmd.split(',')}:
@@ -137,6 +160,14 @@ def selftest():
     assert detect(1, 2, 'MFG:EPSON;CMD:ESCPL2,BDC,D4,ESCPR1;MDL:ET-2850;')[0] is None  # an inkjet, not ESC/POS
     assert detect(0x04A9, 1, 'MFG:Canon;CMD:CAPT;MDL:LBP2900;CLS:PRINTER;')[0] == 'capt'
     assert detect(0x04A9, 1, 'MFG:Canon;CMD:CAPT;MDL:LBP6000;')[0] is None
+    for name, want in (('LBP2900', 'LBP2900'), ('LBP2900B', 'LBP2900'), ('LBP2900+', 'LBP2900'), ('LBP2900i', 'LBP2900'),
+                       ('LBP3000', 'LBP3000'), ('LBP3000B', 'LBP3000'), ('LBP6000', 'LBP6000')):
+        assert capt_model(name) == want, name
+    assert detect(0x04A9, 1, 'MFG:Canon;CMD:CAPT;MDL:LBP2900B;') == ('capt', 'Canon LBP2900 (CAPT)')
+    for silent in ('', 'MFG:Canon;CMD:;MDL:;', 'MFG:Canon;CMD:CAPT;'):  # no usable device ID: go by the USB ID
+        assert detect(0x04A9, 0x2676, silent) == ('capt', 'Canon LBP2900 (CAPT)'), silent
+        assert detect(0x04A9, 0x266A, silent) == ('capt', 'Canon LBP3000 (CAPT)'), silent
+    assert detect(0x04A9, 0x1234, '')[0] is None
     office = {'vid': 0x04B8, 'pid': 1, 'device_id': 'MFG:EPSON;CMD:ESCPL2,ESCPR1;'}
     label = {'vid': 0x2D37, 'pid': 2, 'device_id': 'MFG:Xprinter;CMD:TSPL;'}
     assert choose([office, label]) == (label, 'tspl')

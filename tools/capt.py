@@ -18,6 +18,9 @@ It is distributed WITHOUT ANY WARRANTY; see LICENSES/GPL-3.0.txt. SPDX-License-I
 import struct
 import time
 
+from protocols import capt_model
+from usbio import log
+
 MODELS = {'LBP2900': 'works in captdriver', 'LBP3000': 'experimental in captdriver'}
 DPI = 600
 LINE_BYTES = 595       # A4 width in points, used as bytes per line (captdriver's PPD); the 600 dpi page is cut to it
@@ -263,6 +266,7 @@ class Job:
 
     # -- job
     def begin(self):
+        log(f'CAPT: connecting to {self.model} (IDENT)')
         self.ask(IDENT)
         self.sleep(1)
         self.st, self.pages = [0] * 7, dict.fromkeys(self.pages, 0)
@@ -270,6 +274,7 @@ class Job:
         self.ask(START_0)
         r = self.ask(JOB_BEGIN, MAGIC_0)
         self.job = struct.unpack('<H', r[2:4])[0] if len(r) >= 4 else 0
+        log(f'CAPT: printer answered, setting up job {self.job}')
         if self.model == 'LBP3000':
             self.job_setup(1, 0)
             self.ask(LBP3000_SETUP_0, b'\0\0')
@@ -292,6 +297,7 @@ class Job:
                        0x01, 0x01, 0x02, 0x00, 0x00, 0x00])                 # image refinement on, toner save off
         parms += struct.pack('<HHHHHH', MARGIN, MARGIN, LINE_BYTES, height, width, height)
         parms += bytes([0x00, 0x00, 0x01, 0x00, 0x00, 0x00])                # fuser mode 1 (plain paper)
+        log(f'CAPT: sending page {width} x {height}: {len(bands)} bands, {sum(map(len, bands))} bytes')
         inner = frame(PARM_PAGE, parms) + frame(PARM_HISCOA, HISCOA_PARAMS) + frame(PARM_1) + frame(PARM_2)
         self.link.send(struct.pack('<HH', SET_PARMS, 4 + len(inner)) + inner)  # no reply to this one
         sent = 0
@@ -310,6 +316,7 @@ class Job:
                 break
             if time.monotonic() > end:
                 raise CaptError('printer did not take the page')
+        log(f'CAPT: printer has page {self.pages["decoding"]}, printing it')
         self.job_setup(2, self.pages['decoding'])
         self.wait_ready()
         self.ask(FIRE, struct.pack('<H', self.pages['decoding']))
@@ -319,6 +326,7 @@ class Job:
         while True:
             self.status()
             if self.pages['out'] == self.pages['decoding']:
+                log(f'CAPT: page {self.pages["out"]} came out')
                 return
             if time.monotonic() > end:
                 raise CaptError('page did not come out')
@@ -332,6 +340,7 @@ class Job:
         self.wait_until(lambda: self.pages['completed'] == self.pages['decoding'], 'finished')
         self.job_setup(4, self.pages['completed'])
         self.ask(JOB_END, struct.pack('<H', self.job))
+        log(f'CAPT: job {self.job} finished')
 
     def cancel(self):
         self.status()
@@ -342,23 +351,26 @@ class Job:
 
 def print_pages(link, pages, model='LBP2900', **kw):
     """pages: (width, height, rows of 8-bit gray) at 600 dpi, A4. Returns how many bytes of page data were sent."""
+    model = capt_model(model)
     if model not in MODELS:
         raise CaptError(f'Canon {model} is not supported yet; please send a printer report')
     for width, height, _ in pages:
         if not 4800 <= width <= 5100:
             raise CaptError(f'page is {width} dots wide; Canon CAPT needs A4 at 600 dpi (about 4960)')
     j = Job(link, model, **kw)
+    log(f'CAPT: compressing {len(pages)} page(s)')
     compressed = [page_bands(*p) for p in pages]  # before talking to the printer, as captdriver does
     try:
         j.begin()
         for bands, (width, height, _) in zip(compressed, pages):
             j.page(bands, width, height)
         j.end()
-    except BaseException:
+    except BaseException as e:
+        log(f'CAPT: failed: {e!r}; status {[f"{w:04x}" for w in j.st]}, pages {j.pages}; cancelling the job')
         try:
             j.cancel()
-        except Exception:
-            pass
+        except Exception as e2:
+            log(f'CAPT: cancelling failed too: {e2!r}')
         raise
     return sum(len(b) for bands in compressed for b in bands)
 
@@ -421,7 +433,7 @@ def selftest():
     # a 1-page job against the fake printer: every command framed, every reply read, data before the end
     fake = FakePrinter()
     page = (4960, 140, [bytes([255]) * 4960] * 139 + [bytes(4960)])
-    print_pages(fake, [page], sleep=lambda s: None)
+    print_pages(fake, [page], 'LBP2900B', sleep=lambda s: None)
     ops, i, s = [], 0, bytes(fake.sent)
     while i < len(s):
         op, n = struct.unpack('<HH', s[i:i + 4])
@@ -429,6 +441,12 @@ def selftest():
         i += 4 if op == SET_PARMS else n
     assert ops[:3] == [IDENT, CHKSTATUS, START_0] and ops[-1] == JOB_END, [hex(o) for o in ops[:5]]
     assert ops.index(SET_PARMS) < ops.index(PRINT_DATA) < ops.index(PRINT_DATA_END) < ops.index(FIRE)
+    assert GPIO in ops and LBP3000_SETUP_0 not in ops  # LBP2900B took the LBP2900 sequence
+    try:
+        print_pages(FakePrinter(), [page], 'LBP6000')
+        raise AssertionError('an unsupported model must be refused')
+    except CaptError:
+        pass
     print('capt selftest ok')
 
 
